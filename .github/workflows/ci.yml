@@ -45,6 +45,6 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install package
-        run: pip install -e ".[dev,postgres,mysql]"
+        run: pip install -e ".[dev,postgres]"
       - name: Run full suite (unit + Testcontainers integration)
         run: pytest

@@ -54,7 +54,13 @@ def postgres_dsn(postgres_container) -> str:
 def mysql_container():
     from testcontainers.community.mysql import MySqlContainer
 
-    with MySqlContainer("mysql:8.0", dialect="asyncmy") as container:
+    # MySQL 8 defaults to caching_sha2_password, which asyncmy refuses to use over a
+    # non-TLS connection without retrieving the server's public key. The test
+    # container has no TLS, so use the classic password plugin instead.
+    container = MySqlContainer("mysql:8.0", dialect="asyncmy").with_command(
+        "--default-authentication-plugin=mysql_native_password"
+    )
+    with container:
         yield container
 
 
