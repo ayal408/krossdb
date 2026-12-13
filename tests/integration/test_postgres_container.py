@@ -26,13 +26,14 @@ from krossdb.adapters.relational.postgres import PostgresAdapter
 from krossdb.core.config import ConnectionConfig, NodeConfig
 from krossdb.core.enums import DatabaseKind, RoutingRole
 from krossdb.core.exception_mapper import translate_exceptions
-from krossdb.core.exceptions import DuplicateRecordError, RecordNotFoundError
+from krossdb.core.exceptions import DuplicateRecordError
 from krossdb.events.outbox import SQLAlchemyOutboxStore
 from krossdb.events.relay import OutboxRelay
 from krossdb.interfaces.events import DomainEvent, OutboxRecord
-from krossdb.models.base import Entity
 from krossdb.repositories.relational_repository import SQLAlchemyRepository
 from krossdb.uow.sqlalchemy_uow import SQLAlchemyUnitOfWork
+from tests.integration import _relational_cases as cases
+from tests.integration._relational_cases import Widget
 
 _metadata = MetaData()
 _widgets_table = Table(
@@ -75,11 +76,6 @@ _relay_outbox_table = Table(
 
 class WidgetCreated(DomainEvent):
     widget_id: str
-
-
-class Widget(Entity):
-    name: str
-    quantity: int = 0
 
 
 async def test_can_connect_and_run_a_query(postgres_dsn: str) -> None:
@@ -136,34 +132,22 @@ def widget_repo(pg_adapter: PostgresAdapter) -> SQLAlchemyRepository:
 
 
 async def test_repository_crud_round_trip(widget_repo: SQLAlchemyRepository) -> None:
-    widget = Widget(name=f"alpha-{uuid.uuid4()}", quantity=1)
+    await cases.check_crud_round_trip(widget_repo)
 
-    await widget_repo.create(widget)
-    fetched = await widget_repo.get_by_id(widget.id)
-    assert fetched is not None and fetched.name == widget.name
-
-    updated = await widget_repo.update(widget.id, {"quantity": 9})
-    assert updated.quantity == 9
-
-    assert await widget_repo.delete(widget.id) is True
-    assert await widget_repo.get_by_id(widget.id) is None
 
 
 async def test_repository_unique_violation_maps_to_duplicate_record_error(
     widget_repo: SQLAlchemyRepository,
 ) -> None:
-    name = f"dup-{uuid.uuid4()}"
-    await widget_repo.create(Widget(name=name, quantity=1))
+    await cases.check_unique_violation_maps_to_duplicate(widget_repo)
 
-    with pytest.raises(DuplicateRecordError):
-        await widget_repo.create(Widget(name=name, quantity=2))
 
 
 async def test_repository_update_missing_raises_record_not_found(
     widget_repo: SQLAlchemyRepository,
 ) -> None:
-    with pytest.raises(RecordNotFoundError):
-        await widget_repo.update(uuid.uuid4(), {"quantity": 1})
+    await cases.check_update_missing_raises_not_found(widget_repo)
+
 
 
 async def test_bulk_create_partial_success_against_real_postgres(
@@ -185,24 +169,13 @@ async def test_bulk_create_partial_success_against_real_postgres(
 async def test_uow_commit_and_rollback_against_real_postgres(
     pg_adapter: PostgresAdapter, widget_repo: SQLAlchemyRepository
 ) -> None:
-    committed = Widget(name=f"committed-{uuid.uuid4()}", quantity=1)
-    rolled_back = Widget(name=f"rolledback-{uuid.uuid4()}", quantity=1)
+    await cases.check_uow_commit_and_rollback(pg_adapter, widget_repo)
 
-    async with SQLAlchemyUnitOfWork(pg_adapter) as uow:
-        await widget_repo.create(committed)
-        await uow.commit()
-    assert await widget_repo.get_by_id(committed.id) is not None
-
-    async with SQLAlchemyUnitOfWork(pg_adapter) as uow:
-        await widget_repo.create(rolled_back)
-        await uow.rollback()
-    assert await widget_repo.get_by_id(rolled_back.id) is None
 
 
 async def test_health_check_against_real_postgres(pg_adapter: PostgresAdapter) -> None:
-    result = await pg_adapter.health_check()
+    await cases.check_health(pg_adapter)
 
-    assert str(result.status) == "healthy"
 
 
 async def test_uow_outbox_event_and_business_row_commit_atomically(

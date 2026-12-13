@@ -1,7 +1,7 @@
 """Testcontainers-backed fixtures for real-service integration tests.
 
 Every test under ``tests/integration`` spins up an actual Docker container
-(Postgres, MongoDB, Qdrant) instead of mocking the wire protocol, so these
+(Postgres, MySQL, MongoDB, Qdrant) instead of mocking the wire protocol, so these
 tests validate real driver/exception-mapper behavior. They are auto-marked
 ``integration`` and auto-skipped when Docker isn't reachable, so a plain
 ``pytest -m unit`` (e.g. in a Docker-less CI job) is unaffected.
@@ -48,6 +48,27 @@ def postgres_dsn(postgres_container) -> str:
 
     sync_url = postgres_container.get_connection_url()
     return sync_url.replace("postgresql+psycopg2", "postgresql+asyncpg")
+
+
+@pytest.fixture(scope="session")
+def mysql_container():
+    from testcontainers.community.mysql import MySqlContainer
+
+    # MySQL 8 defaults to caching_sha2_password, which asyncmy refuses to use over a
+    # non-TLS connection without retrieving the server's public key. The test
+    # container has no TLS, so use the classic password plugin instead.
+    container = MySqlContainer("mysql:8.0", dialect="asyncmy").with_command(
+        "--default-authentication-plugin=mysql_native_password"
+    )
+    with container:
+        yield container
+
+
+@pytest.fixture(scope="session")
+def mysql_dsn(mysql_container) -> str:
+    """Async-driver DSN (``mysql+asyncmy://...``) for the running container."""
+
+    return mysql_container.get_connection_url()
 
 
 @pytest.fixture(scope="session")

@@ -60,12 +60,12 @@ all = [
     "krossdb[postgres,mysql,sqlite,mongodb,vector,cache,migrations,otel-exporters]",
 ]
 dev = [
-    "krossdb[sqlite,mongodb,vector,cache,migrations]",
+    "krossdb[sqlite,mysql,mongodb,vector,cache,migrations]",
     "pytest>=8.4",
     "pytest-asyncio>=1.0",
     "pytest-mock>=3.15",
     "pytest-cov>=6.0",
-    "testcontainers[postgres,mongodb,qdrant]>=4.13",
+    "testcontainers[postgres,mysql,mongodb,qdrant]>=4.13",
     "mypy>=1.15",
     "types-PyYAML>=6.0.12.20260815",
     "ruff>=0.13",
