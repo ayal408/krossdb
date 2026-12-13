@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `krossdb schema create` failed on every backend with `'Session' object has no
+  attribute '_run_ddl_visitor'`: it passed an ORM `Session` to
+  `MetaData.create_all()` instead of its `Connection`.
+
+### Added
+
+- Unit tests for the `krossdb` CLI (`version`, `init`, `health`, `schema create`),
+  run against file-backed SQLite.
+
 ## [0.3.0] - 2026-10-30
 
 First release cut from `main` since 0.1.0. (0.2.0 on PyPI was published
