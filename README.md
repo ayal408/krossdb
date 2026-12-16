@@ -236,6 +236,7 @@ krossdb schema init-migrations   # scaffold an Alembic project wired to krossdb.
                                   # (requires `pip install krossdb[migrations]`)
 krossdb schema adopt             # take over versions recorded by another tool (once)
 krossdb schema bootstrap         # create db if asked, schema, routines, pending revisions
+krossdb schema diff              # write SQL for type changes / renames / drops, for review
 ```
 
 `schema init-migrations` scaffolds `alembic.ini` + `alembic/` pre-wired to

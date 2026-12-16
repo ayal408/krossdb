@@ -110,3 +110,57 @@ async def test_separate_keeps_its_work_when_the_unit_of_work_rolls_back(postgres
             ids = (await session.execute(text(f"SELECT id FROM {table}"))).scalars().all()
             await session.execute(text(f"DROP TABLE {table}"))
         assert ids == [2]
+
+
+async def test_diff_writes_a_type_change_and_rename_that_keep_the_data(postgres_dsn, tmp_path):
+    import yaml
+
+    from krossdb.migrations import diff_sql, next_revision_path
+    from krossdb.schema import build_metadata, load_schema_config
+
+    name = f"kdb_{uuid.uuid4().hex[:12]}"
+    dsn = make_url(postgres_dsn).set(database=name).render_as_string(hide_password=False)
+    folder = tmp_path / "migrations"
+    folder.mkdir()
+    schema = tmp_path / "schema.yaml"
+
+    def write_schema(columns):
+        schema.write_text(yaml.safe_dump({"tables": [{"name": "customers", "columns": [
+            {"name": "id", "type": "integer", "primary_key": True}, *columns,
+        ]}]}), encoding="utf-8")
+
+    write_schema([{"name": "name", "type": "string", "length": 50},
+                  {"name": "tel", "type": "string", "length": 20},
+                  {"name": "qty", "type": "string", "length": 10}])
+    await bootstrap(dsn, schema=schema, migrations=folder, create_database=True)
+    engine = create_async_engine(dsn)
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(text("INSERT INTO customers VALUES (1, 'dana', '050-1', '7')"))
+
+        write_schema([{"name": "name", "type": "string", "length": 30},
+                      {"name": "phone", "type": "string", "length": 20},
+                      {"name": "qty", "type": "integer"}])
+        metadata = build_metadata(load_schema_config(schema))
+        async with engine.connect() as connection:
+            result = await connection.run_sync(
+                lambda c: diff_sql(c, metadata, renames={("customers", "tel"): "phone"})
+            )
+        assert len(result.warnings) == 2
+        sql = result.render()
+        assert "USING qty::INTEGER" in sql
+        next_revision_path(folder, "types").write_text(sql, encoding="utf-8")
+
+        applied = await bootstrap(dsn, schema=schema, migrations=folder)
+        assert applied.applied_versions == (1,)
+        async with engine.connect() as connection:
+            row = (await connection.execute(text("SELECT name, phone, qty FROM customers"))).one()
+            assert tuple(row) == ("dana", "050-1", 7)
+            again = await connection.run_sync(lambda c: diff_sql(c, metadata))
+        assert again.statements == ()
+    finally:
+        await engine.dispose()
+        admin = create_async_engine(postgres_dsn, isolation_level="AUTOCOMMIT")
+        async with admin.connect() as connection:
+            await connection.execute(text(f'DROP DATABASE IF EXISTS "{name}"'))
+        await admin.dispose()

@@ -187,6 +187,35 @@ need for objects added only by SQL revisions are skipped and listed in
 `skipped_changes`, (3) runs the schema's functions and triggers (PostgreSQL),
 (4) applies pending revisions. Running it again changes nothing.
 
+## Changing or removing what already exists
+
+`bootstrap` only adds. Removing a table or column from the schema leaves it
+and its data in place; a type change or a rename is skipped and reported.
+`krossdb schema diff` writes those changes as the next SQL file for review,
+like `dotnet ef migrations add`:
+
+```bash
+krossdb schema diff --connection primary --schema schema.json --migrations migrations/ \
+    --name widen_phone --rename customers.tel=phone
+# Wrote migrations/0005_widen_phone.sql
+# WARNING: customers.qty: VARCHAR(10) -> INTEGER converts every value; ...
+```
+
+```sql
+-- WARNING: customers.qty: VARCHAR(10) -> INTEGER converts every value; ...
+ALTER TABLE customers ALTER COLUMN qty TYPE INTEGER USING qty::INTEGER;
+ALTER TABLE customers DROP COLUMN IF EXISTS phone;
+ALTER TABLE customers RENAME COLUMN tel TO phone;
+```
+
+- Nothing runs until the next `bootstrap` / `schema migrate`; edit the file
+  first if needed (for example, trim long values before shortening a column).
+- Column, index and constraint drops are written only with
+  `--include-drops`; otherwise they appear as comments. Tables are never
+  dropped.
+- Without `--migrations` the SQL is printed. The command refuses while the
+  folder has revisions not yet applied, so the comparison is current.
+
 ## Transaction and dialect boundaries
 
 - **PostgreSQL:** all pending DDL, SQL and history share one transaction.

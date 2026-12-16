@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `krossdb schema diff` (`diff_sql()` from Python): compares the declarative
+  schema with the live database and writes the SQL that `bootstrap` won't run
+  by itself (column type changes with `USING` on PostgreSQL, indexes changed
+  under the same name, renames via `--rename table.old=new`) as the next
+  `NNNN_name.sql` for review, with a WARNING line for each statement that can
+  lose data or fail on existing rows. Drops are only written with
+  `--include-drops`; otherwise they are listed as comments.
 - Taking over an existing database that another tool migrated (Amandex /
   NOVRO style): `krossdb schema adopt` (`MigrationRunner.adopt()` /
   `adopt_async()`) copies the versions already recorded in a legacy
