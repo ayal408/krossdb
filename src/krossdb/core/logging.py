@@ -51,8 +51,14 @@ def _mask_value(value: Any, depth: int = 0) -> Any:
             k: (_MASK if isinstance(k, str) and _SENSITIVE_KEY_PATTERN.search(k) else _mask_value(v, depth + 1))
             for k, v in value.items()
         }
-    if isinstance(value, list | tuple | set | frozenset):
-        return type(value)(_mask_value(v, depth + 1) for v in value)
+    # Rebuilt as plain built-ins: a subclass (e.g. a namedtuple) may not accept
+    # a single iterable in its constructor.
+    if isinstance(value, list):
+        return [_mask_value(v, depth + 1) for v in value]
+    if isinstance(value, tuple):
+        return tuple(_mask_value(v, depth + 1) for v in value)
+    if isinstance(value, set | frozenset):
+        return frozenset(_mask_value(v, depth + 1) for v in value)
     return value
 
 

@@ -197,3 +197,12 @@ def test_log_masking_covers_dsn_urls_and_nested_values() -> None:
     for secret in ("pw@", "s3cret", "p1", "t1"):
         assert secret not in rendered
     assert "localhost:5432/db" in masked["target"]
+
+
+def test_log_masking_handles_namedtuples() -> None:
+    from collections import namedtuple
+
+    endpoint = namedtuple("Endpoint", "host port")
+    masked = _mask_sensitive_data(None, "info", {"event": "x", "ep": endpoint("a@b.io", 5432)})
+
+    assert masked["ep"] == ("***REDACTED***", 5432)
