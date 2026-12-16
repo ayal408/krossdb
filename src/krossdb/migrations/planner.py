@@ -98,8 +98,30 @@ def plan_schema(connection: Connection, metadata: MetaData) -> SchemaPlan:
         operations.append(op)
 
     visit(script.upgrade_ops)
+    changes = _block_replacements(changes)
     changes.extend(_primary_key_changes(connection, metadata))
     return SchemaPlan(tuple(changes), tuple(operations))
+
+
+_DROPS = {"DropIndexOp", "DropConstraintOp"}
+_CREATES = {"CreateIndexOp", "CreateForeignKeyOp", "CreateUniqueConstraintOp"}
+
+
+def _block_replacements(changes: list[SchemaChange]) -> list[SchemaChange]:
+    """Block the create half of a drop+create pair for the same name.
+
+    A changed index or constraint that keeps its name shows up as a drop
+    followed by a create. The drop is blocked, so running the create alone
+    would fail on the name that still exists.
+    """
+    dropped = {(c.table, c.name) for c in changes if c.operation in _DROPS}
+    return [
+        SchemaChange(c.operation, c.table, c.name, False,
+                     "Replaces an existing definition with the same name; "
+                     "requires an explicit migration")
+        if c.operation in _CREATES and c.automatic and (c.table, c.name) in dropped else c
+        for c in changes
+    ]
 
 
 def _primary_key_changes(connection: Connection, metadata: MetaData) -> list[SchemaChange]:

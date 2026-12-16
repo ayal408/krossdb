@@ -257,3 +257,24 @@ def test_statement_and_lock_timeouts_are_query_errors(sqlstate):
     assert isinstance(translate_sync(error), QueryTimeoutError)
     lost = OperationalError("SELECT 1", {}, SimpleNamespace(sqlstate="08006"))
     assert not isinstance(translate_sync(lost), QueryTimeoutError)
+
+
+def test_skip_blocked_leaves_a_changed_index_with_the_same_name_alone(engines):
+    from sqlalchemy import Column, Index, Integer, MetaData, Table, inspect, text
+
+    from krossdb.migrations import apply_schema
+
+    engine = engines("sqlite://")
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE items (id INTEGER PRIMARY KEY, a INTEGER, b INTEGER)"))
+        connection.execute(text("CREATE INDEX ix_items_key ON items (a)"))
+    metadata = MetaData()
+    Table("items", metadata, Column("id", Integer, primary_key=True),
+          Column("a", Integer), Column("b", Integer), Index("ix_items_key", "b"))
+    with engine.begin() as connection:
+        plan = apply_schema(connection, metadata, skip_blocked=True)
+    blocked = {(c.operation, c.name) for c in plan.blocked}
+    assert {("DropIndexOp", "ix_items_key"), ("CreateIndexOp", "ix_items_key")} <= blocked
+    with engine.connect() as connection:
+        indexes = inspect(connection).get_indexes("items")
+    assert [i["column_names"] for i in indexes if i["name"] == "ix_items_key"] == [["a"]]
