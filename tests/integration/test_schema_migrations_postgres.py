@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
@@ -13,6 +14,8 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from krossdb.core.exception_mapper import translate_exceptions
 from krossdb.core.exceptions import ConfigurationError, KrossDBError
 from krossdb.migrations import MigrationRunner, MigrationSpec, load_sql_directory
+
+_EXAMPLE_SECTION_LIST = Path(__file__).resolve().parents[2] / "examples" / "section-list-schema.json"
 
 
 @pytest_asyncio.fixture
@@ -127,3 +130,34 @@ async def test_postgres_sql_folder_with_function_and_trigger(migration_pg_engine
         await c.execute(text("INSERT INTO widgets (id, name) VALUES (1, 'a')"))
         await c.execute(text("UPDATE widgets SET name = 'b' WHERE id = 1"))
         assert (await c.execute(text("SELECT updated_at FROM widgets"))).scalar() is not None
+
+
+async def test_postgres_section_list_schema_with_trigger(migration_pg_engine):
+    """An Amandex-style db_config.json: tables, constraints, function and trigger."""
+    from krossdb.schema import build_metadata, load_schema_config, load_schema_routines
+
+    example = _EXAMPLE_SECTION_LIST
+    metadata = build_metadata(load_schema_config(example))
+    routines = load_schema_routines(example)
+
+    def create(sync_conn):
+        metadata.create_all(sync_conn)
+        for statement in routines:
+            sync_conn.exec_driver_sql(statement)
+
+    for _ in range(2):  # re-running is safe: CREATE OR REPLACE + DROP/CREATE TRIGGER
+        async with migration_pg_engine.begin() as c:
+            await c.run_sync(create)
+
+    async with migration_pg_engine.begin() as c:
+        await c.execute(text(
+            "INSERT INTO suppliers (id, name) VALUES ('00000000-0000-0000-0000-000000000001', 's');"
+        ))
+        await c.execute(text(
+            "INSERT INTO orders (id, supplier_id, closed_at) VALUES "
+            "('00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000001', now())"
+        ))
+    with pytest.raises(KrossDBError, match="already closed"):
+        async with migration_pg_engine.begin() as c:
+            with translate_exceptions(op="update"):
+                await c.execute(text("UPDATE orders SET total = 5"))
