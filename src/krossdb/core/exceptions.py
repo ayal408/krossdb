@@ -67,6 +67,14 @@ class IntegrityViolationError(QueryError):
     """A uniqueness, foreign-key, or check constraint was violated."""
 
 
+class QueryTimeoutError(QueryError):
+    """The database cancelled a statement: it hit ``statement_timeout`` or ``lock_timeout``.
+
+    A query error, not an infrastructure one: it doesn't count against the
+    circuit breaker and reads are not retried for it.
+    """
+
+
 class RecordNotFoundError(KrossDBError):
     """The requested entity does not exist."""
 
@@ -193,6 +201,7 @@ __all__ = [
     "KrossDBError",
     "NoActiveTransactionError",
     "QueryError",
+    "QueryTimeoutError",
     "RecordNotFoundError",
     "SerializationError",
     "TenantContextMissingError",

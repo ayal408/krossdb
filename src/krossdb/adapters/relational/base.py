@@ -21,13 +21,14 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar, Token
 from typing import TypeVar
 
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.orm import Session
 
 from krossdb.adapters.relational.routing import LoadBalancer
 from krossdb.core.config import ConnectionConfig, NodeConfig
@@ -76,6 +77,31 @@ class SQLAlchemyAdapter(AbstractDatabaseAdapter[AsyncSession]):
             "pool_pre_ping": True,
         }
 
+    def _session_class(self) -> type[Session]:
+        """Session class for this adapter: applies the configured per-transaction settings.
+
+        ``statement_timeout``/``lock_timeout``/``idle_in_transaction_session_timeout``
+        are set with ``set_config(..., is_local => true)`` as each transaction
+        begins (the same as ``SET LOCAL``), so they end with the transaction and
+        never leak to the next user of a pooled connection. Unlike connection
+        startup parameters, this also works behind PgBouncer and Neon's pooler.
+        """
+        settings = self.config.transaction_settings
+        if not settings:
+            return Session
+
+        class _TimeoutSession(Session):
+            pass
+
+        def _apply(_session: Session, _transaction: object, connection: object) -> None:
+            for name, value in settings.items():
+                connection.execute(  # type: ignore[attr-defined]
+                    text("SELECT set_config(:name, :value, true)"), {"name": name, "value": value}
+                )
+
+        event.listen(_TimeoutSession, "after_begin", _apply)
+        return _TimeoutSession
+
     def _configure_engine(self, engine: AsyncEngine) -> None:
         """Hook for dialect-specific engine setup (event listeners etc.); no-op by default."""
 
@@ -86,7 +112,9 @@ class SQLAlchemyAdapter(AbstractDatabaseAdapter[AsyncSession]):
             engine = create_async_engine(dsn, **self._engine_kwargs(dsn))
             self._configure_engine(engine)
             self._engines[key] = engine
-            self._session_factories[key] = async_sessionmaker(engine, expire_on_commit=False)
+            self._session_factories[key] = async_sessionmaker(
+                engine, expire_on_commit=False, sync_session_class=self._session_class()
+            )
             self._breakers[key] = CircuitBreaker(key, self.config.circuit_breaker)
 
             if node.role is RoutingRole.MASTER and self._master_key is None:
@@ -194,6 +222,35 @@ class SQLAlchemyAdapter(AbstractDatabaseAdapter[AsyncSession]):
                     ):
                         await session.commit()
             finally:
+                await session.close()
+
+    @asynccontextmanager
+    async def separate(self) -> AsyncIterator[AsyncSession]:
+        """A master session with a transaction of its own, even inside a Unit of Work.
+
+        Commits when the block ends and rolls back if it raises, independently
+        of any surrounding Unit of Work (which keeps its own transaction and
+        can still roll back). Repository calls made inside the block on this
+        adapter use the separate session too; after the block, they go back to
+        the surrounding Unit of Work, if any.
+
+        Use it for work that must stick even if the caller's transaction fails
+        (claiming a job, writing a heartbeat or an error record). Don't wait
+        inside it for a lock that the surrounding transaction holds: the two
+        are different connections, so that would wait forever.
+        """
+        key = self._select_key(RoutingRole.MASTER)
+        async with self._breakers[key].guard(failure_types=INFRASTRUCTURE_FAILURES):
+            session = self._session_factories[key]()
+            token = self._active_session.set(session)
+            try:
+                with translate_exceptions(
+                    adapter=str(self.config.kind), connection=self.config.name, node=key, op="separate"
+                ):
+                    async with session.begin():
+                        yield session
+            finally:
+                self._active_session.reset(token)
                 await session.close()
 
     async def run_read(self, fn: Callable[[], Awaitable[T]], *, operation_name: str) -> T:

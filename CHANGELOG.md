@@ -11,6 +11,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - A detailed Hebrew user guide, `docs/guide-he.md`, with a PDF version
   (`docs/krossdb-guide-he.pdf`, 9 diagrams), linked from the README.
+- `krossdb schema diff` (`diff_sql()` from Python): compares the declarative
+  schema with the live database and writes the SQL that `bootstrap` won't run
+  by itself (column type changes with `USING` on PostgreSQL, indexes changed
+  under the same name, renames via `--rename table.old=new`) as the next
+  `NNNN_name.sql` for review, with a WARNING line for each statement that can
+  lose data or fail on existing rows. Drops are only written with
+  `--include-drops`; otherwise they are listed as comments.
+- Taking over an existing database that another tool migrated (Amandex /
+  NOVRO style): `krossdb schema adopt` (`MigrationRunner.adopt()` /
+  `adopt_async()`) copies the versions already recorded in a legacy
+  `schema_migrations` table into `krossdb_schema_migrations` without running
+  them, once, after checking they are the first revisions of the manifest
+  and that the recorded file names match.
+- `krossdb schema bootstrap` (`bootstrap()` from Python): one startup call
+  that can create the database, brings the declarative schema up to date
+  (creates what is missing, skips drops that the SQL revisions own), runs
+  the schema's functions and triggers, then applies pending revisions.
+  `ensure_database()` creates a missing PostgreSQL database or SQLite file.
+  `apply_schema(..., skip_blocked=True)` applies the safe changes only.
+- `ConnectionConfig.statement_timeout_seconds`, `lock_timeout_seconds` and
+  `idle_in_transaction_timeout_seconds` (PostgreSQL): set with `SET LOCAL`
+  semantics at the start of every transaction. A timeout raises the new
+  `QueryTimeoutError` (a `QueryError`), so it does not trip the circuit
+  breaker or the connection retries.
+- `SQLAlchemyAdapter.separate()`: a second transaction on its own connection
+  that commits even when the surrounding Unit of Work rolls back (audit rows,
+  failure logs).
 - Versioned schema migrations (brought over from the unmerged 0.2.0 branch,
   PR #37, onto the current `main`): `krossdb schema plan` compares a
   declarative schema with the live database, and `krossdb schema migrate`
