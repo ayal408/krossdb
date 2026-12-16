@@ -19,13 +19,19 @@ from typing import Any, TypeVar, cast
 
 from sqlalchemy import CursorResult, Table, delete, func, select, update
 from sqlalchemy.engine import RowMapping
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import Select
 from sqlalchemy.sql.elements import ColumnElement
 
 from krossdb.adapters.relational.base import SQLAlchemyAdapter
 from krossdb.core.enums import RoutingRole
 from krossdb.core.exception_mapper import translate_exceptions
-from krossdb.core.exceptions import KrossDBError, RecordNotFoundError, UnsupportedOperationError
+from krossdb.core.exceptions import (
+    KrossDBError,
+    RecordNotFoundError,
+    UnsupportedOperationError,
+    ValidationError_,
+)
 from krossdb.interfaces.repository import (
     AbstractRepository,
     BulkResult,
@@ -37,13 +43,26 @@ from krossdb.interfaces.repository import (
     TId,
     TModel,
     _normalize_criteria,
+    _validate_page_args,
 )
 
 _SelectT = TypeVar("_SelectT", bound="Select[Any]")
 
 
+def _column(table: Table, field: str) -> ColumnElement[Any]:
+    """Look up ``field`` on ``table``, failing with a library error instead of a bare ``KeyError``."""
+
+    try:
+        return cast("ColumnElement[Any]", table.c[field])
+    except KeyError:
+        raise ValidationError_(
+            f"Unknown column {field!r} on table {table.name!r}",
+            context={"table": table.name, "field": field},
+        ) from None
+
+
 def _condition_for_filter(table: Table, filt: FieldFilter) -> ColumnElement[bool]:
-    column = cast("ColumnElement[Any]", table.c[filt.field])
+    column = _column(table, filt.field)
     operator = filt.operator
     value = filt.value
     # SQLAlchemy's comparison dunders are typed to return Any (they can't
@@ -148,6 +167,38 @@ class SQLAlchemyRepository(AbstractRepository[TModel, TId]):
                 await session.execute(stmt)
         return entity
 
+    async def _update_in_session(
+        self,
+        session: AsyncSession,
+        id_: TId,
+        changes: Mapping[str, Any],
+        extra_criteria: Specification | None,
+    ) -> TModel:
+        if not changes:
+            raise ValidationError_(
+                "update() requires at least one field to change",
+                context={"table": self.table.name},
+            )
+        for field in changes:
+            _column(self.table, field)
+        stmt = update(self.table).where(self.table.c[self.id_column] == id_).values(**dict(changes))
+        stmt = _apply_extra_criteria(stmt, self.table, extra_criteria)
+        with translate_exceptions(table=self.table.name, op="update"):
+            result = cast("CursorResult[Any]", await session.execute(stmt))
+        if result.rowcount == 0:
+            # Indistinguishable from "id doesn't exist" by design: a row that
+            # exists but fails extra_criteria (e.g. belongs to another tenant)
+            # must not leak its existence through a different error branch.
+            raise RecordNotFoundError(self.model.__name__, id_)
+        # Read back on the same (master) session: replicas can lag behind a
+        # successful write, and the row is visible here before commit.
+        read_stmt = select(self.table).where(self.table.c[self.id_column] == id_)
+        with translate_exceptions(table=self.table.name, op="update_readback"):
+            row = (await session.execute(read_stmt)).mappings().first()
+        if row is None:
+            raise RecordNotFoundError(self.model.__name__, id_)
+        return self._row_to_model(row)
+
     async def update(
         self,
         id_: TId,
@@ -155,25 +206,8 @@ class SQLAlchemyRepository(AbstractRepository[TModel, TId]):
         *,
         extra_criteria: Specification | None = None,
     ) -> TModel:
-        stmt = update(self.table).where(self.table.c[self.id_column] == id_).values(**dict(changes))
-        stmt = _apply_extra_criteria(stmt, self.table, extra_criteria)
         async with self.adapter.acquire(role=RoutingRole.MASTER) as session:
-            with translate_exceptions(table=self.table.name, op="update"):
-                result = cast("CursorResult[Any]", await session.execute(stmt))
-        if result.rowcount == 0:
-            # Indistinguishable from "id doesn't exist" by design: a row that
-            # exists but fails extra_criteria (e.g. belongs to another tenant)
-            # must not leak its existence through a different error branch.
-            raise RecordNotFoundError(self.model.__name__, id_)
-        # Read from the master: replicas can lag behind a successful write.
-        # Within a Unit of Work, acquire() reuses the transaction-bound session.
-        read_stmt = select(self.table).where(self.table.c[self.id_column] == id_)
-        async with self.adapter.acquire(role=RoutingRole.MASTER) as session:
-            with translate_exceptions(table=self.table.name, op="update_readback"):
-                row = (await session.execute(read_stmt)).mappings().first()
-        if row is None:
-            raise RecordNotFoundError(self.model.__name__, id_)
-        return self._row_to_model(row)
+            return await self._update_in_session(session, id_, changes, extra_criteria)
 
     async def delete(self, id_: TId, *, extra_criteria: Specification | None = None) -> bool:
         stmt = delete(self.table).where(self.table.c[self.id_column] == id_)
@@ -191,15 +225,18 @@ class SQLAlchemyRepository(AbstractRepository[TModel, TId]):
         offset: int = 0,
         sort: Sequence[SortSpec] | None = None,
     ) -> Page[TModel]:
-        if limit <= 0:
-            raise ValueError("limit must be positive")
-        if offset < 0:
-            raise ValueError("offset must not be negative")
+        _validate_page_args(limit, offset)
         stmt = _apply_criteria(select(self.table), self.table, criteria)
-        if sort:
-            for spec in sort:
-                column = self.table.c[spec.field]
-                stmt = stmt.order_by(column.desc() if spec.descending else column.asc())
+        sorted_fields: set[str] = set()
+        for spec in sort or ():
+            column = _column(self.table, spec.field)
+            stmt = stmt.order_by(column.desc() if spec.descending else column.asc())
+            sorted_fields.add(spec.field)
+        if self.id_column not in sorted_fields:
+            # LIMIT/OFFSET without a total order lets the database return rows
+            # in any order, so consecutive pages could repeat or skip rows.
+            # The primary key is a cheap, always-unique tie-breaker.
+            stmt = stmt.order_by(self.table.c[self.id_column].asc())
 
         count_stmt = select(func.count()).select_from(stmt.subquery())
         page_stmt = stmt.limit(limit).offset(offset)
@@ -255,11 +292,20 @@ class SQLAlchemyRepository(AbstractRepository[TModel, TId]):
     ) -> BulkResult[TModel]:
         succeeded: list[TModel] = []
         failed: dict[int, str] = {}
-        for index, (id_, changes) in enumerate(updates.items()):
-            try:
-                succeeded.append(await self.update(id_, changes, extra_criteria=extra_criteria))
-            except KrossDBError as exc:
-                failed[index] = str(exc)
+        async with self.adapter.acquire(role=RoutingRole.MASTER) as session:
+            for index, (id_, changes) in enumerate(updates.items()):
+                try:
+                    # Same SAVEPOINT-per-item strategy as bulk_create: on
+                    # Postgres a failed statement aborts the whole enclosing
+                    # transaction, so without it one bad item inside a Unit of
+                    # Work would make every later item (and the UoW commit) fail.
+                    async with session.begin_nested():
+                        updated = await self._update_in_session(
+                            session, id_, changes, extra_criteria
+                        )
+                    succeeded.append(updated)
+                except KrossDBError as exc:
+                    failed[index] = str(exc)
         return BulkResult(succeeded=succeeded, failed=failed)
 
     async def bulk_delete(

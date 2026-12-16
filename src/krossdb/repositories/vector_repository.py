@@ -21,6 +21,8 @@ from qdrant_client.models import (
     MatchExcept,
     MatchText,
     MatchValue,
+    OrderBy,
+    OrderByQuery,
     PayloadField,
     PointStruct,
     Range,
@@ -41,6 +43,7 @@ from krossdb.interfaces.repository import (
     TModel,
     _matches_criteria,
     _normalize_criteria,
+    _validate_page_args,
 )
 
 
@@ -82,8 +85,10 @@ def _add_condition(filt: FieldFilter, must: list[Any], must_not: list[Any]) -> N
         # the closest Qdrant equivalent to a substring filter.
         must.append(FieldCondition(key=filt.field, match=MatchText(text=str(value))))
     elif operator is Operator.IS_NULL:
+        # Only an explicit False means "is not null" (FieldFilter.value
+        # defaults to None), matching the relational and document adapters.
         condition = IsNullCondition(is_null=PayloadField(key=filt.field))
-        (must if value else must_not).append(condition)
+        (must_not if value is False else must).append(condition)
     else:
         raise UnsupportedOperationError(
             f"Operator {operator!r} is not supported by the vector adapter"
@@ -187,18 +192,36 @@ class QdrantRepository(AbstractRepository[TModel, TId]):
         offset: int = 0,
         sort: Sequence[SortSpec] | None = None,
     ) -> Page[TModel]:
+        _validate_page_args(limit, offset)
         query_filter = _criteria_to_filter(criteria)
+        # Qdrant can order by one numeric or datetime payload field, which
+        # needs a payload index on that field; without a sort, points come
+        # back ordered by id.
+        if sort and len(sort) > 1:
+            raise UnsupportedOperationError("The vector adapter can sort by one field only")
+        order_query = (
+            OrderByQuery(
+                order_by=OrderBy(key=sort[0].field, direction="desc" if sort[0].descending else "asc")
+            )
+            if sort
+            else None
+        )
 
         async def _read() -> tuple[list[Any], int]:
             async with self.adapter.acquire() as client:
                 with translate_exceptions(collection=self.collection_name, op="find"):
-                    points, _ = await client.scroll(
+                    # query_points, not scroll: scroll's `offset` is a point id
+                    # to resume from, not a number of points to skip, so
+                    # offset=N there silently returned the wrong page.
+                    result = await client.query_points(
                         self.collection_name,
-                        scroll_filter=query_filter,
+                        query=order_query,
+                        query_filter=query_filter,
                         limit=limit,
                         offset=offset,
                         with_vectors=True,
                     )
+                    points = result.points
                     total = await client.count(self.collection_name, count_filter=query_filter)
                     return list(points), total.count
 

@@ -210,6 +210,9 @@ async def test_matches_criteria_evaluates_every_operator(make_widget):
     assert not _matches_criteria(
         widget, [FieldFilter(field="name", operator=Operator.IS_NULL, value=True)]
     )
+    # A bare IS_NULL (value left at its None default) still means "is null".
+    assert _matches_criteria(widget, [FieldFilter(field="tenant_id", operator=Operator.IS_NULL)])
+    assert not _matches_criteria(widget, [FieldFilter(field="name", operator=Operator.IS_NULL)])
 
 
 async def test_matches_criteria_ands_every_filter(make_widget):

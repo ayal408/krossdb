@@ -21,6 +21,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `Operator.IS_NULL` with no `value` (it defaults to `None`) meant "is null" on
+  the relational backend but "is NOT null" on MongoDB, Qdrant and in-memory
+  `_matches_criteria`. Every backend now treats only an explicit `value=False`
+  as "is not null".
+- `SQLAlchemyRepository.bulk_update()` now runs each item in its own SAVEPOINT,
+  like `bulk_create()`. On Postgres a failed item inside a Unit of Work used to
+  abort the whole transaction, so every later item and the commit failed too.
+- `SQLAlchemyRepository.find()` now always orders by the primary key as a
+  tie-breaker, so pages fetched with `limit`/`offset` no longer repeat or skip
+  rows when no `sort` (or a non-unique one) is given.
+- An unknown column in `find()`/`count()` criteria, `sort` or `update()`
+  changes raises `ValidationError_` instead of a bare `KeyError` or a driver
+  compile error; `update()` with empty `changes` raises `ValidationError_`.
+- `SQLAlchemyRepository.update()` writes and reads back in one master session
+  instead of two.
+- SQLite: a Unit of Work whose first statement was `bulk_create()` or
+  `bulk_update()` could not be rolled back. The driver never emits `BEGIN`
+  before a `SAVEPOINT`, so `RELEASE SAVEPOINT` committed immediately.
+  `SQLiteAdapter` now disables the driver's implicit transactions and emits
+  `BEGIN` itself, as SQLAlchemy documents.
+- `QdrantRepository.find()` returned the wrong page for any `offset` > 0: it
+  passed `offset` to `scroll()`, where it means "the point id to resume from",
+  not "how many points to skip". It now uses `query_points()`, whose `offset`
+  skips points. `sort` was silently ignored and now works for one numeric or
+  datetime field (which needs a Qdrant payload index); several sort fields
+  raise `UnsupportedOperationError`.
+- `MongoDBRepository.find()` and `QdrantRepository.find()` now reject
+  `limit <= 0` and `offset < 0` like the relational repository (MongoDB read
+  `limit=0` as "no limit"), and MongoDB orders by the id field as a
+  tie-breaker for stable pagination.
+
 - `krossdb schema create` failed on every backend with `'Session' object has no
   attribute '_run_ddl_visitor'`: it passed an ORM `Session` to
   `MetaData.create_all()` instead of its `Connection`.
