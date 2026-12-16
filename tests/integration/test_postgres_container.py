@@ -31,11 +31,13 @@ from krossdb.events.outbox import SQLAlchemyOutboxStore
 from krossdb.events.relay import OutboxRelay
 from krossdb.interfaces.events import DomainEvent, OutboxRecord
 from krossdb.repositories.relational_repository import SQLAlchemyRepository
+from krossdb.uow.idempotency import SQLAlchemyIdempotencyStore
 from krossdb.uow.sqlalchemy_uow import SQLAlchemyUnitOfWork
 from tests.integration import _relational_cases as cases
 from tests.integration._relational_cases import Widget
 
 _metadata = MetaData()
+_idem_table_name = "krossdb_idempotency_pg_it"
 _widgets_table = Table(
     "widgets_pg_it",
     _metadata,
@@ -249,3 +251,39 @@ async def test_concurrent_relays_publish_disjoint_batches(pg_adapter: PostgresAd
     assert not set(published_a) & set(published_b)
     assert sorted(published_a + published_b) == list(range(6))
     assert await store.fetch_unpublished() == []
+
+
+async def test_idempotency_store_runs_concurrent_duplicates_exactly_once(
+    pg_adapter: PostgresAdapter, widget_repo: SQLAlchemyRepository
+) -> None:
+    """Two concurrent requests with one key: one runs, the other gets its stored result."""
+    from krossdb.uow.idempotency import idempotency_table
+
+    metadata = MetaData()
+    store = SQLAlchemyIdempotencyStore(
+        pg_adapter, table=idempotency_table(metadata, f"{_idem_table_name}_{uuid.uuid4().hex[:8]}")
+    )
+    async with pg_adapter.acquire() as session:
+        await session.run_sync(lambda s: metadata.create_all(s.connection()))
+
+    calls = 0
+    name = f"idem-{uuid.uuid4().hex[:8]}"
+
+    async def create_widget() -> Widget:
+        nonlocal calls
+        calls += 1
+        widget = await widget_repo.create(Widget(name=name, quantity=1))
+        await asyncio.sleep(0.3)  # hold the claim so the other request must wait on it
+        return widget
+
+    async def request() -> Widget:
+        async with SQLAlchemyUnitOfWork(pg_adapter) as uow:
+            result = await store.run("same-key", {"name": name}, create_widget, Widget)
+            await uow.commit()
+            return result
+
+    first, second = await asyncio.gather(request(), request())
+
+    assert calls == 1
+    assert first == second
+    assert (await widget_repo.count({"name": name})) == 1

@@ -163,6 +163,30 @@ several relays at once. Delivery is at-least-once, so consumers should dedupe
 on `record.id`. A record that fails `max_attempts` times stays in the table,
 unpublished, for you to inspect.
 
+## Exactly-once requests (idempotency in the database)
+
+`SQLAlchemyIdempotencyStore` stores each idempotency key in a database table,
+in the same Unit of Work as the business writes, so a retried request either
+replays the stored response or runs for the first time, never twice:
+
+```python
+from krossdb.uow.idempotency import SQLAlchemyIdempotencyStore
+
+idempotency = SQLAlchemyIdempotencyStore(adapter, metadata=metadata)  # adds krossdb_idempotency
+
+async with SQLAlchemyUnitOfWork(adapter) as uow:
+    order = await idempotency.run(
+        request_key, request.model_dump(), lambda: orders.create(order), Order,
+        scope=f"user:{user_id}",
+    )
+    await uow.commit()
+```
+
+Reusing a key with a different payload raises `IdempotencyConflictError`.
+A concurrent duplicate waits on the first request's row and then returns its
+result; if the first request rolled back, the key is free again. The
+cache-based `IdempotencyManager` is still there for non-relational stores.
+
 ## CLI
 
 ```bash

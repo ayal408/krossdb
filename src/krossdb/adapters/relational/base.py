@@ -150,6 +150,12 @@ class SQLAlchemyAdapter(AbstractDatabaseAdapter[AsyncSession]):
     def unbind_session(self, token: Token[AsyncSession | None]) -> None:
         self._active_session.reset(token)
 
+    @property
+    def in_unit_of_work(self) -> bool:
+        """True while this task runs inside a Unit of Work bound to this adapter."""
+
+        return self._active_session.get() is not None
+
     @asynccontextmanager
     async def acquire(self, *, role: RoutingRole = RoutingRole.MASTER) -> AsyncIterator[AsyncSession]:
         """Yield a session for one repository call.

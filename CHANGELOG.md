@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `krossdb schema migrate --manifest` also accepts a folder of
   `NNNN_name.sql` files (`load_sql_directory()` from Python), one revision
   per file.
+- `SQLAlchemyIdempotencyStore` (`krossdb.uow.idempotency`): idempotency keys
+  stored in a database table and written in the caller's Unit of Work, so the
+  replay record and the business writes commit or roll back together. A
+  concurrent duplicate waits for the first request and returns its stored
+  result. `SQLAlchemyAdapter.in_unit_of_work` tells whether a UoW is active.
 
 ### Fixed
 
