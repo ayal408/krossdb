@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Versioned schema migrations (brought over from the unmerged 0.2.0 branch,
+  PR #37, onto the current `main`): `krossdb schema plan` compares a
+  declarative schema with the live database, and `krossdb schema migrate`
+  applies numbered revisions in one transaction with a database lock and
+  SHA-256 checksums kept in `krossdb_schema_migrations`. PostgreSQL and
+  SQLite; MySQL keeps the Alembic route. See `docs/schema-migrations.md`.
+- `krossdb schema migrate --manifest` also accepts a folder of
+  `NNNN_name.sql` files (`load_sql_directory()` from Python), one revision
+  per file.
+
 ### Fixed
 
 - `krossdb schema create` failed on every backend with `'Session' object has no
