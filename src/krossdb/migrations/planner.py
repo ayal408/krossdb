@@ -125,20 +125,29 @@ def _primary_key_changes(connection: Connection, metadata: MetaData) -> list[Sch
     return changes
 
 
-def apply_schema(connection: Connection, metadata: MetaData) -> SchemaPlan:
+def apply_schema(connection: Connection, metadata: MetaData, *, skip_blocked: bool = False) -> SchemaPlan:
     """Replan on this connection and apply additive operations in its transaction.
 
     The caller owns the transaction and migration lock. Use MigrationRunner
-    for the complete atomic/serialized flow. No operations run if any are blocked.
+    for the complete atomic/serialized flow.
+
+    By default no operations run if any are blocked. With ``skip_blocked=True``
+    the automatic ones (new tables, missing columns, indexes, foreign keys,
+    UNIQUE constraints) still run and the blocked ones are left alone and
+    reported in the returned plan's ``blocked``. That suits a database whose
+    hand-written SQL migrations added things the declarative schema doesn't
+    describe: those show up as blocked drops and are never executed.
     """
     context_type, operations_type, _ = _alembic()
     plan = plan_schema(connection, metadata)
-    if plan.blocked:
+    if plan.blocked and not skip_blocked:
         details = "; ".join(f"{c.table}.{c.name}: {c.reason}" for c in plan.blocked)
         raise UnsupportedOperationError(f"Schema migration requires explicit changes: {details}")
     operations = operations_type(context_type.configure(connection))
-    for op in plan._operations:
-        operations.invoke(op)
+    # plan.changes starts with one entry per operation, in the same order.
+    for change, op in zip(plan.changes, plan._operations, strict=False):
+        if change.automatic:
+            operations.invoke(op)
     return plan
 
 

@@ -143,6 +143,50 @@ read-only Python preview use `runner.pending(connection)` or
 `plan_schema(connection, metadata)`. Inspection starts a normal SQLAlchemy
 read transaction; close/rollback that connection before using `apply`.
 
+## Taking over an existing database
+
+A database that another tool already migrated (for example Amandex/NOVRO,
+which keeps `version`, `name` and `checksum` in `schema_migrations`) is moved
+to krossdb once, without running anything again:
+
+```bash
+# 1. Once: copy the recorded versions into krossdb_schema_migrations.
+krossdb schema adopt --connection primary --manifest migrations/
+# 2. Every deploy (or bootstrap() at startup).
+krossdb schema bootstrap --connection primary --schema db_config.json \
+    --manifest migrations/ --create-database
+```
+
+`adopt` refuses when krossdb history already exists, when the legacy table
+or columns are missing, when a recorded version is not in the manifest, when
+the recorded versions are not exactly the first revisions, or when a recorded
+file name differs from the manifest (`--name-column ''` skips that check).
+Other legacy table or column names: `--legacy-table`, `--version-column`,
+`--name-column`. The checksums of the current files are stored, so a later
+edit of an adopted file is still reported.
+
+`bootstrap` is the startup routine:
+
+```python
+from krossdb.migrations import bootstrap
+
+result = await bootstrap(
+    "postgresql+asyncpg://app:secret@db/novro",
+    schema="crud/db_config.json",
+    migrations="crud/postgres/",
+    create_database=True,
+)
+# result.database_created, result.schema_changes, result.skipped_changes,
+# result.routines, result.applied_versions
+```
+
+It (1) creates the database when asked and missing, (2) under the migration
+lock applies the declarative schema with `skip_blocked=True`: missing tables,
+columns, indexes and constraints are created, and the drops the planner would
+need for objects added only by SQL revisions are skipped and listed in
+`skipped_changes`, (3) runs the schema's functions and triggers (PostgreSQL),
+(4) applies pending revisions. Running it again changes nothing.
+
 ## Transaction and dialect boundaries
 
 - **PostgreSQL:** all pending DDL, SQL and history share one transaction.

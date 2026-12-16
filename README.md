@@ -204,6 +204,28 @@ async with SQLAlchemyUnitOfWork(adapter) as uow:
     await uow.commit()
 ```
 
+## Timeouts and a separate transaction
+
+```python
+ConnectionConfig(
+    kind=DatabaseKind.POSTGRESQL, ...,
+    statement_timeout_seconds=30,     # SET LOCAL statement_timeout, per transaction
+    lock_timeout_seconds=5,
+    idle_in_transaction_timeout_seconds=60,
+)
+```
+
+A timeout raises `QueryTimeoutError`. `adapter.separate()` opens a second
+transaction on its own connection; what it writes commits even if the
+surrounding Unit of Work rolls back:
+
+```python
+async with SQLAlchemyUnitOfWork(adapter):
+    async with adapter.separate():
+        await audit.create(AuditRow(action="charge-attempt"))
+    raise PaymentFailed()   # the audit row stays
+```
+
 ## CLI
 
 ```bash
@@ -212,6 +234,8 @@ krossdb health                   # connect to every configured database and repo
 krossdb schema create            # metadata.create_all() against a configured connection
 krossdb schema init-migrations   # scaffold an Alembic project wired to krossdb.yaml
                                   # (requires `pip install krossdb[migrations]`)
+krossdb schema adopt             # take over versions recorded by another tool (once)
+krossdb schema bootstrap         # create db if asked, schema, routines, pending revisions
 ```
 
 `schema init-migrations` scaffolds `alembic.ini` + `alembic/` pre-wired to
@@ -236,6 +260,9 @@ krossdb schema migrate --connection primary --manifest migrations.yaml
 PostgreSQL and SQLite apply pending changes and checksum-verified history in
 one locked transaction. Renames, type changes and removals require explicit
 migrations. MySQL continues to use Alembic because its DDL implicitly commits.
+An existing database that another tool migrated is taken over once with
+`krossdb schema adopt`, then `krossdb schema bootstrap` (or `bootstrap()` at
+startup) keeps it current.
 See [the migration guide](docs/schema-migrations.md) for guarantees, dialect
 boundaries and async usage, and [a generic manifest](examples/migrations.yaml).
 

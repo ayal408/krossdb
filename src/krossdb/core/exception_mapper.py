@@ -101,6 +101,8 @@ def _register_asyncpg_mapper() -> None:
             return exc.DuplicateRecordError(str(error))
         if isinstance(error, asyncpg.ForeignKeyViolationError | asyncpg.CheckViolationError):
             return exc.IntegrityViolationError(str(error))
+        if isinstance(error, asyncpg.QueryCanceledError | asyncpg.LockNotAvailableError):
+            return exc.QueryTimeoutError(str(error))
         if isinstance(error, asyncpg.DeadlockDetectedError):
             return exc.DeadlockDetectedError(str(error))
         if isinstance(error, asyncpg.InvalidPasswordError | asyncpg.InvalidAuthorizationSpecificationError):
@@ -161,6 +163,9 @@ def _register_qdrant_mapper() -> None:
     register_mapper("qdrant", mapper)
 
 
+_TIMEOUT_SQLSTATES = frozenset({"57014", "55P03"})
+
+
 def _register_sqlalchemy_mapper() -> None:
     try:
         from sqlalchemy.exc import (
@@ -180,6 +185,13 @@ def _register_sqlalchemy_mapper() -> None:
             if "unique" in msg.lower() or "duplicate" in msg.lower():
                 return exc.DuplicateRecordError(msg)
             return exc.IntegrityViolationError(msg)
+        # PostgreSQL query_canceled (statement_timeout) / lock_not_available
+        # (lock_timeout) arrive as OperationalError but are not connection loss.
+        sqlstate = getattr(getattr(error, "orig", None), "sqlstate", None) or getattr(
+            getattr(error, "orig", None), "pgcode", None
+        )
+        if sqlstate in _TIMEOUT_SQLSTATES:
+            return exc.QueryTimeoutError(str(error))
         if isinstance(error, SATimeoutError):
             return exc.ConnectionTimeoutError(str(error))
         if isinstance(error, InterfaceError | OperationalError):

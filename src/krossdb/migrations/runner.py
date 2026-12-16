@@ -254,10 +254,100 @@ class MigrationRunner:
                 ))
             return tuple(m.version for m in pending)
 
+    def adopt(
+        self,
+        connection: Connection,
+        *,
+        legacy_table: str = "schema_migrations",
+        version_column: str = "version",
+        name_column: str | None = "name",
+    ) -> tuple[int, ...]:
+        """One-time takeover of a database whose migrations another runner already applied.
+
+        Reads the versions recorded in ``legacy_table`` (for example the
+        ``schema_migrations`` table of a hand-written runner, where versions may
+        be strings such as ``"0002"``) and records the same revisions of this
+        manifest as applied in ``krossdb_schema_migrations``, with their current
+        checksums, without executing them. After that, :meth:`apply` runs only
+        the revisions that came later.
+
+        The applied versions must be exactly the first revisions of this
+        manifest; a gap, an unknown version or (when ``name_column`` is given) a
+        recorded name that doesn't match the file is refused, so nothing is
+        marked applied by mistake. Refused too when krossdb history already has
+        rows. Returns the adopted versions. Same transaction and lock as
+        :meth:`apply`.
+        """
+        if connection.in_transaction():
+            raise TransactionAlreadyActiveError("Use an idle connection; adopt owns its transaction")
+        dialect = connection.dialect.name
+        with translate_exceptions(op="migration_adopt"), connection.begin():
+            if dialect == "postgresql":
+                connection.execute(text("SELECT set_config('lock_timeout', :timeout, true)"), {"timeout": f"{self.lock_timeout_ms}ms"})
+                connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _LOCK_KEY})
+            elif dialect == "sqlite":
+                connection.exec_driver_sql("BEGIN IMMEDIATE")
+            inspector = inspect(connection)
+            if inspector.has_table(_HISTORY_NAME) and connection.execute(select(self.history.c.version).limit(1)).first():
+                raise ConfigurationError(f"{_HISTORY_NAME} already has history; adopt runs only once")
+            if not inspector.has_table(legacy_table):
+                raise ConfigurationError(f"Legacy migration table {legacy_table!r} not found")
+            legacy = Table(legacy_table, MetaData(), autoload_with=connection)
+            for column in (version_column, name_column):
+                if column is not None and column not in legacy.c:
+                    raise ConfigurationError(f"Column {column!r} not found in {legacy_table!r}")
+            columns = [legacy.c[version_column]] + ([legacy.c[name_column]] if name_column else [])
+            recorded: dict[int, str | None] = {}
+            for row in connection.execute(select(*columns)):
+                try:
+                    version = int(str(row[0]).strip())
+                except ValueError:
+                    raise ConfigurationError(f"Unreadable version {row[0]!r} in {legacy_table!r}") from None
+                recorded[version] = str(row[1]) if name_column else None
+            known = {m.version: m for m in self.migrations}
+            unknown = sorted(set(recorded) - set(known))
+            if unknown:
+                raise ConfigurationError(f"{legacy_table} has versions missing from this manifest: {unknown}")
+            adopted = self.migrations[:len(recorded)]
+            if {m.version for m in adopted} != set(recorded):
+                expected = [m.version for m in adopted]
+                raise ConfigurationError(
+                    f"{legacy_table} must hold exactly the first revisions of the manifest "
+                    f"(expected {expected}, found {sorted(recorded)})"
+                )
+            for migration in adopted:
+                name = recorded[migration.version]
+                if name is not None and _legacy_name(name) != migration.name:
+                    raise ConfigurationError(
+                        f"Version {migration.version} is recorded as {name!r} but the manifest "
+                        f"has {migration.name!r}"
+                    )
+            self.history.create(connection, checkfirst=True)
+            for migration in adopted:
+                connection.execute(self.history.insert().values(
+                    version=migration.version, name=migration.name, checksum=migration.checksum,
+                ))
+            return tuple(m.version for m in adopted)
+
+    async def adopt_async(self, engine: AsyncEngine, **options: Any) -> tuple[int, ...]:
+        """:meth:`adopt` with an async SQLAlchemy engine."""
+        async with engine.connect() as connection:
+            return await connection.run_sync(lambda c: self.adopt(c, **options))
+
     async def apply_async(self, engine: AsyncEngine) -> tuple[int, ...]:
         """Use the same runner with an async SQLAlchemy engine and its native driver."""
         async with engine.connect() as connection:
             return await connection.run_sync(self.apply)
 
 
+def _legacy_name(recorded: str) -> str:
+    """``0002_stock_lots.sql`` (or ``stock_lots``) -> ``stock_lots``."""
+    name = recorded.strip()
+    if name.endswith(".sql"):
+        name = name[:-4]
+    match = re.match(r"^\d+_(.+)$", name)
+    return match.group(1) if match else name
+
+
 __all__ = ["MigrationRunner", "MigrationSpec", "load_migrations", "load_sql_directory"]
+
