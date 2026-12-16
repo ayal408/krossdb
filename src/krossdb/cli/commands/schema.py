@@ -40,10 +40,17 @@ def create(
         typer.secho("Pass exactly one of --metadata or --schema", fg=typer.colors.RED)
         raise typer.Exit(code=1)
 
+    routines: tuple[str, ...] = ()
     if schema_path is not None:
-        from krossdb.schema import build_metadata, load_schema_config
+        from krossdb.core.exceptions import KrossDBError
+        from krossdb.schema import build_metadata, load_schema_config, load_schema_routines
 
-        metadata = build_metadata(load_schema_config(schema_path))
+        try:
+            metadata = build_metadata(load_schema_config(schema_path))
+            routines = load_schema_routines(schema_path)
+        except KrossDBError as exc:
+            typer.secho(str(exc), fg=typer.colors.RED)
+            raise typer.Exit(code=1) from exc
     else:
         assert metadata_path is not None
         module_path, _, attr = metadata_path.partition(":")
@@ -54,10 +61,12 @@ def create(
         module = importlib.import_module(module_path)
         metadata = getattr(module, attr)
 
-    asyncio.run(_create_all(config, connection, metadata))
+    asyncio.run(_create_all(config, connection, metadata, routines))
 
 
-async def _create_all(config_path: Path, connection_name: str, metadata: Any) -> None:
+async def _create_all(
+    config_path: Path, connection_name: str, metadata: Any, routines: tuple[str, ...] = ()
+) -> None:
     import yaml
 
     from krossdb.core.config import ConnectionConfig
@@ -69,7 +78,22 @@ async def _create_all(config_path: Path, connection_name: str, metadata: Any) ->
     async with DatabaseFactory(configs) as factory:
         adapter = factory.get(connection_name)
         async with adapter.acquire() as session:
-            await session.run_sync(lambda sync_session: metadata.create_all(sync_session.connection()))
+            dialect = session.bind.dialect.name
+            if routines and dialect != "postgresql":
+                typer.secho(
+                    f"The schema has functions/triggers, which need PostgreSQL (not {dialect})",
+                    fg=typer.colors.RED,
+                )
+                raise typer.Exit(code=1)
+
+            def _create(sync_session: Any) -> None:
+                conn = sync_session.connection()
+                metadata.create_all(conn)
+                # Same transaction as the tables: functions first, then triggers.
+                for statement in routines:
+                    conn.exec_driver_sql(statement)
+
+            await session.run_sync(_create)
             await session.commit()
 
     typer.secho(

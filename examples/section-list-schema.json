@@ -1,0 +1,30 @@
+[
+  {"tables": [
+    {"name": "suppliers", "columns": [
+      {"name": "id", "type": "UUID", "required": true, "primarykey": true},
+      {"name": "name", "type": "VARCHAR(120)", "required": true},
+      {"name": "created_at", "type": "TIMESTAMPTZ DEFAULT NOW()", "required": true}
+    ]},
+    {"name": "orders", "columns": [
+      {"name": "id", "type": "UUID", "required": true, "primarykey": true},
+      {"name": "supplier_id", "type": "UUID", "required": true},
+      {"name": "total", "type": "NUMERIC(12,2) DEFAULT 0", "required": true},
+      {"name": "closed_at", "type": "TIMESTAMP"},
+      {"name": "paid", "type": "BOOLEAN DEFAULT FALSE", "required": true}
+    ]}
+  ]},
+  {"fk": [
+    {"PK": {"table": "suppliers", "column": "id"}, "FK": {"table": "orders", "column": "supplier_id"}}
+  ]},
+  {"unique": [{"table": "suppliers", "columns": ["name"]}]},
+  {"indexes": [{"table": "orders", "columns": ["supplier_id"]}]},
+  {"functions": [
+    {"name": "prevent_closed_order_update", "returns": "TRIGGER", "language": "PLPGSQL",
+     "tables": ["orders"],
+     "body": "BEGIN\n  IF OLD.closed_at IS NOT NULL THEN\n    RAISE EXCEPTION 'Order is already closed';\n  END IF;\n  RETURN NEW;\nEND;"}
+  ]},
+  {"triggers": [
+    {"name": "trg_prevent_closed_order_update", "table": "orders", "timing": "BEFORE",
+     "event": "UPDATE", "function": "prevent_closed_order_update"}
+  ]}
+]
