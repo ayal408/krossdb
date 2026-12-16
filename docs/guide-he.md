@@ -1043,13 +1043,29 @@ tables:
 
 ### 15.4 שימוש מהקוד
 
+המודל צריך להתאים בדיוק לעמודות של הטבלה ב-YAML. הטבלה `widgets` שב-15.1 אינה כוללת את עמודות `Entity` (`tenant_id`, `created_at`, `updated_at`, `version`), ולכן כאן המודל יורש מ-`BaseModel` רגיל ולא מ-`Entity`:
+
 ```python
+import uuid
+from decimal import Decimal
+from pydantic import BaseModel, ConfigDict
 from krossdb.schema import build_metadata, load_schema_config
+
+class CatalogWidget(BaseModel):          # בדיוק העמודות של widgets ב-15.1
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    supplier_id: uuid.UUID
+    group_id: int
+    code: str
+    price: Decimal = Decimal("0")
+    meta: dict | None = None
 
 metadata = build_metadata(load_schema_config("schema.yaml"))
 widgets_table = metadata.tables["widgets"]
-repo = SQLAlchemyRepository(adapter, widgets_table, Widget)
+repo = SQLAlchemyRepository(adapter, widgets_table, CatalogWidget)
 ```
+
+כדי להשתמש במודל שיורש מ-`Entity` (כמו `Widget` מפרק 5), מוסיפים לטבלה ב-YAML גם את העמודות `tenant_id`, `created_at`, `updated_at` ו-`version`.
 
 ### 15.5 פורמט "רשימת מקטעים" (db_config.json של Amandex)
 
