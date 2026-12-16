@@ -1,12 +1,17 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>krossdb</title>
-<link rel="icon" href="data:,">
+<title>krossdb — one repository interface for PostgreSQL, MySQL, SQLite, MongoDB and Qdrant</title>
+<meta name="description" content="krossdb is an async Python library that gives PostgreSQL, MySQL, SQLite, MongoDB and Qdrant the same repository and Unit-of-Work interface, with retries, caching and observability built in.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="krossdb — one repository interface, three kinds of database">
+<meta property="og:description" content="Async Python library: the same repository, Unit-of-Work, exceptions, retries and caching over relational, document and vector databases.">
+<meta name="theme-color" content="#c1701f">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%230F4C5C'/%3E%3Cstop offset='1' stop-color='%232A7D8F'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Cpath d='M19 47V17h7v12l11-12h9L34 31l13 16h-9L26 35v12Z' fill='%23fff'/%3E%3Ccircle cx='49' cy='15' r='7' fill='%23E09F3E' stroke='%23fff' stroke-width='3'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Frank+Ruhl+Libre:wght@500;700;900&family=Assistant:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
 <style>
   :root {
     --ink: #14181f;
@@ -219,9 +224,74 @@
   @media (prefers-reduced-motion: reduce) {
     .hub-pulse, .pulse-anim { animation: none !important; }
   }
+
+  .skip { position: absolute; left: -9999px; top: 8px; background: var(--accent); color: #fff; padding: 8px 14px; border-radius: 8px; z-index: 100; font-family: var(--font-mono); font-size: 13px; text-decoration: none; }
+  .skip:focus { left: 12px; }
+  a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+  .code-head { gap: 12px; }
+  .copy-btn { font-family: var(--font-mono); font-size: 12px; padding: 3px 10px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; opacity: .85; }
+  .copy-btn:hover { opacity: 1; border-color: var(--accent); }
+  .install-line { cursor: pointer; }
+  .install-note { font-size: 13px; color: var(--text-dim); margin: 8px 0 0; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto !important; } * { animation: none !important; transition: none !important; } }
+
+  /* ---- A4U theme (matches the portfolio) ---- */
+  :root {
+    --ink: #0a332f; --paper: #f3f8f7; --paper-raised: #ffffff; --line: #d3e4e0;
+    --text: #17302d; --text-dim: #4a615d; --text-faint: #7d918d;
+    --accent: #0d6d63; --accent-strong: #0d6d63; --accent-soft: #d9efea;
+    --relational: #14919b; --document: #f59e0b; --vector: #dc2626;
+    --code-bg: #0a332f; --code-text: #e8f3f1;
+    --shadow: 0 1px 2px rgba(10, 51, 47, 0.06), 0 10px 28px rgba(10, 51, 47, 0.08);
+    --font-display: 'Frank Ruhl Libre', Georgia, serif;
+    --font-body: 'Assistant', 'Segoe UI', sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ink: #06201d; --paper: #0a1f1d; --paper-raised: #10312e; --line: #1d4a45;
+      --text: #e8f3f1; --text-dim: #a9c4bf; --text-faint: #7d9d98;
+      --accent: #14919b; --accent-strong: #5fd0c4; --accent-soft: #123f3b;
+      --relational: #5fd0c4; --document: #fbbf24; --vector: #fb7185;
+      --code-bg: #06201d; --code-text: #e8f3f1;
+    }
+  }
+  h1, h2, h3 { font-weight: 700; letter-spacing: 0; }
+  .hero h1 { font-weight: 900; line-height: 1.15; }
+  .hero {
+    margin-top: 22px; padding: 52px 44px; border-radius: 22px; border-top: none;
+    background: radial-gradient(circle at 20% 15%, rgba(245, 158, 11, 0.18), transparent 55%), linear-gradient(135deg, #0d6d63 0%, #0a332f 100%);
+    color: #fff; box-shadow: 0 20px 50px -22px rgba(10, 51, 47, 0.6);
+  }
+  .hero h1 .hl { color: #ffd479; }
+  .hero p.lead { color: rgba(255, 255, 255, 0.92); }
+  .hero .eyebrow { background: rgba(255, 255, 255, 0.12); color: #ffd479; }
+  .hero .btn { border-radius: 999px; }
+  .hero .btn-primary { background: #fff; color: #0d6d63; }
+  .hero .btn-primary:hover { background: #ffd479; color: #0a332f; }
+  .hero .btn-ghost { border: 1px solid rgba(255, 255, 255, 0.55); color: #fff !important; }
+  .hero .btn-ghost:hover { border-color: #ffd479; background: rgba(255, 255, 255, 0.08); }
+  .hero .install-line { background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.25); color: #fff; }
+  .hero .install-line .prompt { color: #ffd479; }
+  .hero .install-note { color: rgba(255, 255, 255, 0.78); }
+  .hero .install-note .inline { background: rgba(255, 255, 255, 0.14); color: #fff; }
+  .hero .hub-figure { --relational: #7fe0d4; --document: #ffd479; --vector: #ff9b9b; }
+  .hero .hub-label { fill: #fff; }
+  .hero .hub-sub { fill: rgba(255, 255, 255, 0.72); }
+  .hero .hub-edge { stroke: rgba(255, 255, 255, 0.38); }
+  .hero .hub-node rect { fill: #ffd479; }
+  .hero .hub-core-label { fill: #0a332f; }
+  .btn { border-radius: 999px; }
+  .btn-primary { color: #fff; background: linear-gradient(135deg, #0d6d63, #14919b); }
+  .btn-primary:hover { background: linear-gradient(135deg, #0a5a52, #0d6d63); }
+  .nav-cta { border-radius: 999px; }
+  .why-card, .feature-card, .test-card, .table-wrap, .code-panel, .tree-panel { border-radius: 16px; }
+  .feature-card:hover, .why-card:hover { box-shadow: var(--shadow); }
+  @media (max-width: 760px) { .hero { padding: 32px 22px; } }
 </style>
 </head>
 <body>
+<a class="skip" href="#why">Skip to content</a>
 
 <nav class="nav">
   <div class="wrap">
@@ -230,8 +300,13 @@
       <a href="#why">Why</a>
       <a href="#architecture">Architecture</a>
       <a href="#features">Features</a>
+      <a href="#install">Install</a>
       <a href="#quickstart">Quickstart</a>
+      <a href="#schema">Schema</a>
+      <a href="#cli">CLI</a>
       <a href="#adapters">Adapters</a>
+      <a href="https://apps-ayal408.vercel.app/krossdb">Live demo</a>
+      <a href="https://pypi.org/project/krossdb/" target="_blank" rel="noopener">PyPI ↗</a>
       <a class="nav-cta" href="https://github.com/ayal408/krossdb" target="_blank" rel="noopener">GitHub ↗</a>
     </div>
   </div>
@@ -249,9 +324,11 @@
           abstraction, not a driver.</p>
         <div class="hero-actions">
           <a class="btn btn-primary" href="#quickstart">See the quickstart →</a>
+          <a class="btn btn-ghost" href="https://apps-ayal408.vercel.app/krossdb">Try the live demo</a>
           <a class="btn btn-ghost" href="https://github.com/ayal408/krossdb" target="_blank" rel="noopener">View source</a>
         </div>
-        <div class="install-line"><span class="prompt">$</span> pip install -e ".[dev]"</div>
+        <div class="install-line" id="install" title="Click to copy"><span class="prompt">$</span> pip install "krossdb[postgres,mongodb,vector]"</div>
+        <p class="install-note">Pick the extras you need: <code class="inline">postgres</code>, <code class="inline">mysql</code>, <code class="inline">sqlite</code>, <code class="inline">mongodb</code>, <code class="inline">vector</code>, <code class="inline">cache</code>. Python 3.11 or newer.</p>
       </div>
       <div>
         <svg class="hub-figure" viewBox="0 0 420 320" role="img" aria-label="A central krossdb adapter connecting to relational, document, and vector databases">
@@ -384,7 +461,7 @@
       <div class="feature-card">
         <span class="tag">Data access</span>
         <h3>Repository + Unit of Work</h3>
-        <p>The same CRUD and query surface across every backend, with atomic multi-write transactions via <code class="inline">SQLAlchemyUnitOfWork</code>.</p>
+        <p>The same CRUD and query surface across every backend, with atomic multi-write transactions via <code class="inline">SQLAlchemyUnitOfWork</code>. <code class="inline">DatabaseFactory</code> connects every adapter or none: if one fails, the ones already opened are closed again.</p>
       </div>
       <div class="feature-card">
         <span class="tag">Consistency</span>
@@ -394,22 +471,22 @@
       <div class="feature-card">
         <span class="tag">Resilience</span>
         <h3>Circuit breaker + backoff</h3>
-        <p>Exponential-backoff retry and a circuit breaker sit in front of every adapter call, tuned per connection.</p>
+        <p>Every query runs under a per-node circuit breaker that only counts infrastructure failures, so a duplicate key never trips it. Reads retry with exponential backoff, and fall back from an open replica to the master. Writes are never retried.</p>
       </div>
       <div class="feature-card">
         <span class="tag">Multi-tenancy</span>
         <h3>Transparent tenant isolation</h3>
-        <p><code class="inline">TenantScopedRepository</code> injects tenant filtering automatically, driven by contextvar-based tenant context.</p>
+        <p><code class="inline">TenantScopedRepository</code> injects tenant filtering automatically, driven by contextvar-based tenant context. Writes are scoped to the tenant in the same statement, and a record can't be moved to another tenant.</p>
       </div>
       <div class="feature-card">
         <span class="tag">Caching</span>
         <h3>Redis cache-aside</h3>
-        <p>A drop-in cache-aside layer plus a generic idempotency-key manager for safe write retries.</p>
+        <p>A drop-in cache-aside layer plus a generic idempotency-key manager for safe write retries: a replayed key returns the original result, a reused key with a different payload is rejected.</p>
       </div>
       <div class="feature-card">
         <span class="tag">Events</span>
         <h3>Dispatcher + outbox</h3>
-        <p>An in-process event dispatcher and a transactional outbox — in-memory or SQL table-backed — for reliable side effects.</p>
+        <p>An in-process dispatcher and a transactional outbox (in-memory or SQL). Given an outbox store, a Unit of Work commits or rolls back its events together with the business data; <code class="inline">OutboxRelay</code> then delivers them at-least-once, and claims batches with <code class="inline">SKIP LOCKED</code> so several relays can run side by side.</p>
       </div>
       <div class="feature-card">
         <span class="tag">Observability</span>
@@ -434,6 +511,29 @@
     </div>
   </section>
 
+  <section id="install">
+    <div class="section-head">
+      <span class="eyebrow">Install</span>
+      <h2>From PyPI, with only the drivers you need</h2>
+      <p>The core has no database driver of its own. Add an extra for each backend you use; the Python package you
+        <code class="inline">import</code> is <code class="inline">krossdb</code>.</p>
+    </div>
+    <div class="code-panel">
+      <div class="code-head"><span>shell</span><span>Python 3.11+</span></div>
+      <pre><span class="tok-com"># core only</span>
+pip install krossdb
+
+<span class="tok-com"># one or more backends</span>
+pip install "krossdb[postgres]"            <span class="tok-com"># asyncpg</span>
+pip install "krossdb[mysql,sqlite]"
+pip install "krossdb[mongodb,vector]"      <span class="tok-com"># MongoDB (Motor) and Qdrant</span>
+pip install "krossdb[cache,migrations]"    <span class="tok-com"># Redis cache-aside, Alembic wiring</span>
+
+<span class="tok-com"># everything</span>
+pip install "krossdb[all]"</pre>
+    </div>
+  </section>
+
   <section id="quickstart">
     <div class="section-head">
       <span class="eyebrow">Quickstart</span>
@@ -443,7 +543,10 @@
     </div>
     <div class="code-panel">
       <div class="code-head"><span>quickstart.py</span><span>python examples/quickstart.py</span></div>
-      <pre><span class="tok-kw">class</span> <span class="tok-cls">Widget</span>(Entity):
+      <pre><span class="tok-kw">from</span> krossdb <span class="tok-kw">import</span> ConnectionConfig, DatabaseFactory, DatabaseKind, Entity, NodeConfig, RoutingRole
+<span class="tok-kw">from</span> krossdb.repositories.relational_repository <span class="tok-kw">import</span> SQLAlchemyRepository
+
+<span class="tok-kw">class</span> <span class="tok-cls">Widget</span>(Entity):
     name: <span class="tok-cls">str</span>
     quantity: <span class="tok-cls">int</span> = <span class="tok-str">0</span>
 
@@ -466,6 +569,53 @@ config = ConnectionConfig(
         <span class="tok-kw">await</span> repo.<span class="tok-fn">create</span>(Widget(name=<span class="tok-str">"widget-b"</span>, quantity=<span class="tok-str">2</span>))
         <span class="tok-kw">await</span> uow.<span class="tok-fn">commit</span>()</pre>
     </div>
+  </section>
+
+  <section id="schema">
+    <div class="section-head">
+      <span class="eyebrow">Schema</span>
+      <h2>Describe tables in YAML, get correct DDL everywhere</h2>
+      <p>Instead of SQLAlchemy Core code, a table can be described in YAML or JSON.
+        <code class="inline">krossdb.schema.build_metadata</code> turns it into a real
+        <code class="inline">MetaData</code>, so the same file produces correct DDL on PostgreSQL, MySQL and SQLite.</p>
+    </div>
+    <div class="code-panel">
+      <div class="code-head"><span>schema.yaml</span><span>krossdb schema create --schema schema.yaml</span></div>
+      <pre>tables:
+  - name: widgets
+    columns:
+      - name: id
+        type: uuid
+        primary_key: true
+      - name: name
+        type: string
+        required: true
+        unique: true
+      - name: quantity
+        type: integer
+        required: true</pre>
+    </div>
+  </section>
+
+  <section id="cli">
+    <div class="section-head">
+      <span class="eyebrow">CLI</span>
+      <h2>A small console script for the day-to-day</h2>
+      <p>Installed with the package. Day-to-day migration work still goes through Alembic's own CLI; krossdb only wires it
+        to your configuration.</p>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Command</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td class="fam"><code class="inline">krossdb init</code></td><td>Scaffold a starter <code class="inline">krossdb.yaml</code>.</td></tr>
+          <tr><td class="fam"><code class="inline">krossdb health</code></td><td>Connect to every configured database and report its status.</td></tr>
+          <tr><td class="fam"><code class="inline">krossdb schema create</code></td><td>Create the tables from a YAML schema or a <code class="inline">MetaData</code> object, on a configured connection.</td></tr>
+          <tr><td class="fam"><code class="inline">krossdb schema init-migrations</code></td><td>Scaffold an Alembic project that reads the database URL and target metadata from <code class="inline">krossdb.yaml</code> (needs the <code class="inline">migrations</code> extra).</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="install-note" style="margin-top:14px">Reads go through a per-node circuit breaker and are retried with exponential backoff; writes are never retried, and nothing is retried inside a Unit of Work.</p>
   </section>
 
   <section id="adapters">
@@ -508,7 +658,7 @@ config = ConnectionConfig(
   <section>
     <div class="section-head">
       <span class="eyebrow">Testing</span>
-      <h2>159 tests, 86%+ coverage</h2>
+      <h2>360 tests, 90%+ coverage</h2>
       <p>Integration tests spin up real Postgres/MongoDB/Qdrant via Testcontainers and are
         skipped automatically when Docker isn't reachable — <code class="inline">pytest -m unit</code>
         never fails because of them.</p>
@@ -536,7 +686,7 @@ config = ConnectionConfig(
     <div class="foot-grid">
       <div>
         <a class="brand" href="#top" style="margin-bottom:10px; display:inline-flex;"><span class="dot"></span>krossdb</a>
-        <p class="foot-meta" style="margin-top:10px;">v0.1.0 · Python 3.11+ · MIT License</p>
+        <p class="foot-meta" style="margin-top:10px;">v0.3.0 · Python 3.11+ · MIT License</p>
       </div>
       <div class="foot-links">
         <a href="https://github.com/ayal408/krossdb" target="_blank" rel="noopener">GitHub</a>
@@ -547,5 +697,23 @@ config = ConnectionConfig(
     </div>
   </footer>
 </div>
+<script>
+(function () {
+  function copy(text, btn) {
+    var done = function () { if (btn) { var t = btn.textContent; btn.textContent = 'Copied'; setTimeout(function () { btn.textContent = t; }, 1400); } };
+    if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(done, done); }
+    else { var a = document.createElement('textarea'); a.value = text; document.body.appendChild(a); a.select(); try { document.execCommand('copy'); } catch (e) {} document.body.removeChild(a); done(); }
+  }
+  document.querySelectorAll('.code-panel').forEach(function (panel) {
+    var head = panel.querySelector('.code-head'), pre = panel.querySelector('pre');
+    if (!head || !pre) return;
+    var b = document.createElement('button'); b.type = 'button'; b.className = 'copy-btn'; b.textContent = 'Copy'; b.setAttribute('aria-label', 'Copy code');
+    b.addEventListener('click', function () { copy(pre.innerText, b); });
+    head.appendChild(b);
+  });
+  var inst = document.getElementById('install');
+  if (inst) inst.addEventListener('click', function () { copy(inst.innerText.replace(/^\$\s*/, ''), null); });
+})();
+</script>
 </body>
 </html>

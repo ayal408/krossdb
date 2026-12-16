@@ -67,7 +67,7 @@ async def _create_all(config_path: Path, connection_name: str, metadata: Any) ->
     async with DatabaseFactory(configs) as factory:
         adapter = factory.get(connection_name)
         async with adapter.acquire() as session:
-            await session.run_sync(lambda sync_conn: metadata.create_all(sync_conn))
+            await session.run_sync(lambda sync_session: metadata.create_all(sync_session.connection()))
             await session.commit()
 
     typer.secho(
