@@ -1413,6 +1413,7 @@ from sqlalchemy import (JSON, Column, DateTime, Integer, MetaData, String, Table
 
 from krossdb import (ConnectionConfig, DatabaseFactory, DatabaseKind, DomainEvent, Entity,
                      NodeConfig, RoutingRole, SortSpec, configure_logging, tenant_scope)
+from krossdb.core.context import get_tenant_id
 from krossdb.core.exceptions import IdempotencyConflictError
 from krossdb.events.outbox import SQLAlchemyOutboxStore
 from krossdb.events.relay import OutboxRelay
@@ -1475,7 +1476,8 @@ class OrderService:
 
         async with SQLAlchemyUnitOfWork(self.adapter, outbox_store=self.outbox) as uow:
             order = await self.idem.run(key, {"customer": customer, "items": items},
-                                        operation, Order, scope=customer)
+                                        operation, Order,
+                                        scope=f"{get_tenant_id(required=True)}:{customer}")
             await uow.commit()
         return order
 
