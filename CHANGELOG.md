@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `SQLAlchemyIdempotencyStore` (`krossdb.uow.idempotency`): idempotency keys
+  stored in a database table and written in the caller's Unit of Work, so the
+  replay record and the business writes commit or roll back together. A
+  concurrent duplicate waits for the first request and returns its stored
+  result. `SQLAlchemyAdapter.in_unit_of_work` tells whether a UoW is active.
+
 ### Fixed
 
 - `Operator.IS_NULL` with no `value` (it defaults to `None`) meant "is null" on
