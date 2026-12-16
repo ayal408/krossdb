@@ -30,6 +30,7 @@ from krossdb.interfaces.repository import (
     TId,
     TModel,
     _normalize_criteria,
+    _validate_page_args,
 )
 
 _MONGO_OPERATORS: dict[Operator, str] = {
@@ -172,18 +173,20 @@ class MongoDBRepository(AbstractRepository[TModel, TId]):
         offset: int = 0,
         sort: Sequence[SortSpec] | None = None,
     ) -> Page[TModel]:
+        _validate_page_args(limit, offset)
         query = _criteria_to_query(criteria)
+        sort_keys = [(s.field, DESCENDING if s.descending else ASCENDING) for s in sort or ()]
+        if self.id_field not in {s.field for s in sort or ()}:
+            # skip/limit without a total order can repeat or skip documents
+            # across pages; the (unique) id field is a cheap tie-breaker.
+            sort_keys.append((self.id_field, ASCENDING))
 
         async def _read() -> tuple[int, list[Mapping[str, Any]]]:
             async with self.adapter.acquire() as db:
                 collection = db[self.collection_name]
                 with translate_exceptions(collection=self.collection_name, op="find"):
                     total: int = await collection.count_documents(query)
-                    cursor = collection.find(query).skip(offset).limit(limit)
-                    if sort:
-                        cursor = cursor.sort(
-                            [(s.field, DESCENDING if s.descending else ASCENDING) for s in sort]
-                        )
+                    cursor = collection.find(query).sort(sort_keys).skip(offset).limit(limit)
                     return total, [doc async for doc in cursor]
 
         total, docs = await self.adapter.run_read(_read, operation_name=f"{self.collection_name}.find")

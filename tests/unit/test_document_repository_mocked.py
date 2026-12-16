@@ -12,9 +12,10 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from pymongo import ASCENDING, DESCENDING
 
 from krossdb.core.exceptions import RecordNotFoundError, UnsupportedOperationError
-from krossdb.interfaces.repository import FieldFilter, Operator
+from krossdb.interfaces.repository import FieldFilter, Operator, SortSpec
 from krossdb.repositories.document_repository import MongoDBRepository
 from tests.conftest import Widget
 
@@ -40,6 +41,7 @@ class FakeCursor:
         return FakeCursor(self._docs[:n])
 
     def sort(self, spec: Any) -> FakeCursor:
+        self.sort_spec = spec
         return self
 
     def __aiter__(self):
@@ -197,6 +199,29 @@ async def test_find_returns_page_with_total_from_count_documents(
 
     assert page.total == 3
     assert len(page.items) == 3
+
+
+async def test_find_always_orders_by_id_as_tie_breaker(repo, mock_collection):
+    mock_collection.count_documents.return_value = 0
+    cursor = FakeCursor([])
+    mock_collection.find.return_value = cursor
+
+    await repo.find(sort=[SortSpec(field="name", descending=True)])
+    assert cursor.sort_spec == [("name", DESCENDING), ("id", ASCENDING)]
+
+    await repo.find()
+    assert cursor.sort_spec == [("id", ASCENDING)]
+
+    await repo.find(sort=[SortSpec(field="id", descending=True)])
+    assert cursor.sort_spec == [("id", DESCENDING)]
+
+
+async def test_find_rejects_invalid_pagination(repo, mock_collection):
+    # Mongo would read limit(0) as "no limit" and return the whole collection.
+    with pytest.raises(ValueError):
+        await repo.find(limit=0)
+    with pytest.raises(ValueError):
+        await repo.find(offset=-1)
 
 
 async def test_count_delegates_to_count_documents_with_criteria(repo, mock_collection):

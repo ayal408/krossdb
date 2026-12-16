@@ -67,6 +67,19 @@ Specification: TypeAlias = Sequence[FieldFilter]
 """An implicit AND of :class:`FieldFilter`; the richer alternative to a plain equality mapping."""
 
 
+def _validate_page_args(limit: int, offset: int) -> None:
+    """Reject pagination arguments every backend would otherwise interpret differently.
+
+    (MongoDB treats ``limit(0)`` as "no limit", SQL rejects a negative
+    ``OFFSET``, and so on.)
+    """
+
+    if limit <= 0:
+        raise ValueError("limit must be positive")
+    if offset < 0:
+        raise ValueError("offset must not be negative")
+
+
 def _normalize_criteria(criteria: Mapping[str, Any] | Specification | None) -> list[FieldFilter]:
     """Turn either accepted ``criteria`` shape into a uniform list adapters can translate.
 

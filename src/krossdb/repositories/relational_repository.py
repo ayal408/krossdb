@@ -43,6 +43,7 @@ from krossdb.interfaces.repository import (
     TId,
     TModel,
     _normalize_criteria,
+    _validate_page_args,
 )
 
 _SelectT = TypeVar("_SelectT", bound="Select[Any]")
@@ -224,10 +225,7 @@ class SQLAlchemyRepository(AbstractRepository[TModel, TId]):
         offset: int = 0,
         sort: Sequence[SortSpec] | None = None,
     ) -> Page[TModel]:
-        if limit <= 0:
-            raise ValueError("limit must be positive")
-        if offset < 0:
-            raise ValueError("offset must not be negative")
+        _validate_page_args(limit, offset)
         stmt = _apply_criteria(select(self.table), self.table, criteria)
         sorted_fields: set[str] = set()
         for spec in sort or ():
