@@ -127,13 +127,7 @@ class MongoDBRepository(AbstractRepository[TModel, TId]):
         return self._doc_to_model(doc) if doc else None
 
     async def create(self, entity: TModel, *, idempotency_key: str | None = None) -> TModel:
-        return await self._run_idempotent(
-            idempotency_key,
-            "create",
-            self._entity_fingerprint(entity),
-            lambda: self._create(entity),
-            self.model,
-        )
+        return await self._create_once(entity, idempotency_key, self._create)
 
     async def _create(self, entity: TModel) -> TModel:
         async with self.adapter.acquire() as db:
@@ -219,13 +213,7 @@ class MongoDBRepository(AbstractRepository[TModel, TId]):
     async def bulk_create(
         self, entities: Sequence[TModel], *, idempotency_key: str | None = None
     ) -> BulkResult[TModel]:
-        return await self._run_idempotent(
-            idempotency_key,
-            "bulk_create",
-            [self._entity_fingerprint(entity) for entity in entities],
-            lambda: self._bulk_create(entities),
-            self._bulk_result_model(),
-        )
+        return await self._bulk_create_once(entities, idempotency_key, self._bulk_create)
 
     async def _bulk_create(self, entities: Sequence[TModel]) -> BulkResult[TModel]:
         succeeded: list[TModel] = []

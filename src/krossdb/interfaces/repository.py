@@ -213,6 +213,38 @@ class AbstractRepository(ABC, Generic[TModel, TId]):
     #: keys are rejected rather than ignored.
     idempotency: IdempotencyGuard | None = None
 
+    async def _create_once(
+        self,
+        entity: TModel,
+        idempotency_key: str | None,
+        insert: Callable[[TModel], Awaitable[TModel]],
+    ) -> TModel:
+        """Run ``insert(entity)``, through :attr:`idempotency` when a key is given."""
+
+        return await self._run_idempotent(
+            idempotency_key,
+            "create",
+            self._entity_fingerprint(entity),
+            lambda: insert(entity),
+            self.model,
+        )
+
+    async def _bulk_create_once(
+        self,
+        entities: Sequence[TModel],
+        idempotency_key: str | None,
+        insert: Callable[[Sequence[TModel]], Awaitable[BulkResult[TModel]]],
+    ) -> BulkResult[TModel]:
+        """Run ``insert(entities)``, through :attr:`idempotency` when a key is given."""
+
+        return await self._run_idempotent(
+            idempotency_key,
+            "bulk_create",
+            [self._entity_fingerprint(entity) for entity in entities],
+            lambda: insert(entities),
+            self._bulk_result_model(),
+        )
+
     async def _run_idempotent(
         self,
         idempotency_key: str | None,
