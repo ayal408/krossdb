@@ -158,3 +158,20 @@ def test_cli_schema_create_reports_invalid_section_list(tmp_path: Path) -> None:
                                       "--schema", str(schema_path), "--config", str(_config(tmp_path))])
     assert result.exit_code == 1
     assert "unknown section" in result.output
+
+
+def test_yaml_section_list_keeps_its_routines(tmp_path: Path) -> None:
+    path = tmp_path / "db_config.yaml"
+    path.write_text(yaml.safe_dump(_example()))
+
+    assert len(load_schema_routines(path)) == 3
+    assert {t.name for t in load_schema_config(path).tables} == {"suppliers", "orders"}
+
+
+def test_decimal_default_keeps_every_digit() -> None:
+    raw = _example()
+    raw[0]["tables"][1]["columns"][2]["type"] = "NUMERIC(22,2) DEFAULT 12345678901234567890.12"
+
+    metadata = build_metadata(parse_section_list(raw).schema)
+    ddl = str(CreateTable(metadata.tables["orders"]).compile(dialect=postgresql.dialect()))
+    assert "DEFAULT '12345678901234567890.12'" in ddl

@@ -219,7 +219,7 @@ def _default_value(raw: str, column_type: str) -> str | int | float | bool:
     if re.fullmatch(r"-?\d+", raw):
         return int(raw)
     if re.fullmatch(r"-?\d+\.\d+", raw):
-        return float(raw)
+        return raw  # kept as text: a float would round NUMERIC(22,2) defaults
     if len(raw) >= 2 and raw[0] == raw[-1] == "'":
         return raw[1:-1].replace("''", "'")
     raise ValueError(f"unsupported DEFAULT {raw!r} (use a number, TRUE/FALSE, a 'string' or NOW())")

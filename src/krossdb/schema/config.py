@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from enum import StrEnum
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -153,6 +154,22 @@ class SchemaConfig(BaseModel):
         return self
 
 
+def _read_raw(file_path: Path) -> Any:
+    """Parse a schema file as YAML or JSON (by extension), with library errors."""
+
+    if not file_path.exists():
+        raise ConfigurationError(f"schema config not found: {file_path}")
+    text = file_path.read_text(encoding="utf-8")
+    try:
+        if file_path.suffix.lower() in (".yaml", ".yml"):
+            import yaml
+
+            return yaml.safe_load(text)
+        return json.loads(text)
+    except Exception as exc:
+        raise ConfigurationError(f"failed to parse schema config {file_path}: {exc}", cause=exc) from exc
+
+
 def load_schema_config(path: str | Path) -> SchemaConfig:
     """Load a :class:`SchemaConfig` from a YAML or JSON file (by extension).
 
@@ -166,19 +183,7 @@ def load_schema_config(path: str | Path) -> SchemaConfig:
     """
 
     file_path = Path(path)
-    if not file_path.exists():
-        raise ConfigurationError(f"schema config not found: {file_path}")
-
-    text = file_path.read_text(encoding="utf-8")
-    try:
-        if file_path.suffix.lower() in (".yaml", ".yml"):
-            import yaml
-
-            raw = yaml.safe_load(text)
-        else:
-            raw = json.loads(text)
-    except Exception as exc:
-        raise ConfigurationError(f"failed to parse schema config {file_path}: {exc}", cause=exc) from exc
+    raw = _read_raw(file_path)
 
     if isinstance(raw, list):
         # Amandex-style section list ([{"tables": ...}, {"fk": ...}, ...]).
@@ -194,13 +199,7 @@ def load_schema_config(path: str | Path) -> SchemaConfig:
 def load_schema_routines(path: str | Path) -> tuple[str, ...]:
     """PostgreSQL function/trigger statements from a section-list schema file (else empty)."""
 
-    file_path = Path(path)
-    if file_path.suffix.lower() in (".yaml", ".yml") or not file_path.exists():
-        return ()
-    try:
-        raw = json.loads(file_path.read_text(encoding="utf-8"))
-    except Exception as exc:
-        raise ConfigurationError(f"failed to parse schema config {file_path}: {exc}", cause=exc) from exc
+    raw = _read_raw(Path(path))
     if not isinstance(raw, list):
         return ()
     from krossdb.schema.sections import parse_section_list
