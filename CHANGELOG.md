@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Versioned schema migrations (brought over from the unmerged 0.2.0 branch,
+  PR #37, onto the current `main`): `krossdb schema plan` compares a
+  declarative schema with the live database, and `krossdb schema migrate`
+  applies numbered revisions in one transaction with a database lock and
+  SHA-256 checksums kept in `krossdb_schema_migrations`. PostgreSQL and
+  SQLite; MySQL keeps the Alembic route. See `docs/schema-migrations.md`.
+- `krossdb schema migrate --manifest` also accepts a folder of
+  `NNNN_name.sql` files (`load_sql_directory()` from Python), one revision
+  per file.
 - `allocate_next_number()` (`krossdb.uow.numbering`): per-parent running
   numbers (e.g. order line 1, 2, 3) that stay unique under concurrent
   requests, as in Amandex's `insert_with_next_number`. PostgreSQL and SQLite.
