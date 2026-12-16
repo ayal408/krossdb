@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `allocate_next_number()` (`krossdb.uow.numbering`): per-parent running
+  numbers (e.g. order line 1, 2, 3) that stay unique under concurrent
+  requests, as in Amandex's `insert_with_next_number`. PostgreSQL and SQLite.
 - `SQLAlchemyIdempotencyStore` (`krossdb.uow.idempotency`): idempotency keys
   stored in a database table and written in the caller's Unit of Work, so the
   replay record and the business writes commit or roll back together. A
