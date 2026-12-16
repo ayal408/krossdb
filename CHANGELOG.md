@@ -60,6 +60,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `idempotency_key` on `create()` / `bulk_create()` was accepted and ignored by
+  every repository (#68). Repositories now take `idempotency=` (an
+  `IdempotencyManager` or a `SQLAlchemyIdempotencyStore`): a replay with the
+  same entity returns the first result without inserting again, and a replay
+  with different values raises `IdempotencyConflictError`. Only the fields the
+  caller set are compared, so a retry that builds a new entity (new auto id
+  and timestamps) still matches. Passing a key to a repository without a guard
+  now raises `UnsupportedOperationError` instead of silently doing nothing.
+- LICENSE and `.gitignore` still used the old `nexusdb` name (#71).
 - `Operator.IS_NULL` with no `value` (it defaults to `None`) meant "is null" on
   the relational backend but "is NOT null" on MongoDB, Qdrant and in-memory
   `_matches_criteria`. Every backend now treats only an explicit `value=False`

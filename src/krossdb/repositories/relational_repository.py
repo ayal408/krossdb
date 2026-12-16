@@ -36,6 +36,7 @@ from krossdb.interfaces.repository import (
     AbstractRepository,
     BulkResult,
     FieldFilter,
+    IdempotencyGuard,
     Operator,
     Page,
     SortSpec,
@@ -126,6 +127,11 @@ class SQLAlchemyRepository(AbstractRepository[TModel, TId]):
 
     ``id_column`` names the primary-key column used by :meth:`get_by_id`,
     :meth:`update`, :meth:`delete`, and the bulk variants.
+
+    ``idempotency`` enforces ``idempotency_key`` on :meth:`create` and
+    :meth:`bulk_create`. With :class:`~krossdb.uow.idempotency.SQLAlchemyIdempotencyStore`
+    the replay record commits in the same transaction as the insert, so keyed
+    calls must run inside a :class:`~krossdb.uow.sqlalchemy_uow.SQLAlchemyUnitOfWork`.
     """
 
     def __init__(
@@ -135,11 +141,13 @@ class SQLAlchemyRepository(AbstractRepository[TModel, TId]):
         model: type[TModel],
         *,
         id_column: str = "id",
+        idempotency: IdempotencyGuard | None = None,
     ) -> None:
         self.adapter = adapter
         self.table = table
         self.model = model
         self.id_column = id_column
+        self.idempotency = idempotency
 
     def _row_to_model(self, row: RowMapping) -> TModel:
         return self.model.model_validate(dict(row))
@@ -157,6 +165,15 @@ class SQLAlchemyRepository(AbstractRepository[TModel, TId]):
         return self._row_to_model(row) if row is not None else None
 
     async def create(self, entity: TModel, *, idempotency_key: str | None = None) -> TModel:
+        return await self._run_idempotent(
+            idempotency_key,
+            "create",
+            self._entity_fingerprint(entity),
+            lambda: self._create(entity),
+            self.model,
+        )
+
+    async def _create(self, entity: TModel) -> TModel:
         # Python mode (not "json"): keeps UUID/datetime/etc. as native Python
         # objects so they bind correctly against native column types (e.g.
         # SQLAlchemy 2.0's `Uuid`/`DateTime`) instead of being pre-stringified.
@@ -265,6 +282,15 @@ class SQLAlchemyRepository(AbstractRepository[TModel, TId]):
     async def bulk_create(
         self, entities: Sequence[TModel], *, idempotency_key: str | None = None
     ) -> BulkResult[TModel]:
+        return await self._run_idempotent(
+            idempotency_key,
+            "bulk_create",
+            [self._entity_fingerprint(entity) for entity in entities],
+            lambda: self._bulk_create(entities),
+            self._bulk_result_model(),
+        )
+
+    async def _bulk_create(self, entities: Sequence[TModel]) -> BulkResult[TModel]:
         succeeded: list[TModel] = []
         failed: dict[int, str] = {}
         async with self.adapter.acquire(role=RoutingRole.MASTER) as session:

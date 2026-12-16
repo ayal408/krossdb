@@ -5,18 +5,23 @@ entity) and an id type, giving callers full static typing:
 
     class UserRepository(AbstractRepository[User, UUID]): ...
 
-Every mutating method accepts an optional ``idempotency_key``; adapters that
-can enforce it natively (e.g. via a unique constraint on the key) should, and
-the Unit of Work provides a generic fallback (see
-:mod:`krossdb.interfaces.unit_of_work`).
+``create`` and ``bulk_create`` accept an optional ``idempotency_key``. It is
+enforced by the :class:`IdempotencyGuard` given to the repository (for example
+:class:`~krossdb.core.idempotency.IdempotencyManager` or
+:class:`~krossdb.uow.idempotency.SQLAlchemyIdempotencyStore`): a replay with the
+same payload returns the first result without writing again, and a replay with
+a different payload raises :class:`~krossdb.core.exceptions.IdempotencyConflictError`.
+Passing a key to a repository that has no guard raises
+:class:`~krossdb.core.exceptions.UnsupportedOperationError` instead of silently
+ignoring it.
 """
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from enum import StrEnum
-from typing import Any, Generic, TypeAlias, TypeVar
+from typing import Any, Generic, Protocol, TypeAlias, TypeVar, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -180,10 +185,70 @@ class BulkResult(BaseModel, Generic[TModel]):
         return not self.failed
 
 
+_ResultT = TypeVar("_ResultT", bound=BaseModel)
+
+
+class IdempotencyGuard(Protocol):
+    """Runs an operation at most once per idempotency key.
+
+    Implemented by :class:`~krossdb.core.idempotency.IdempotencyManager` (cache)
+    and :class:`~krossdb.uow.idempotency.SQLAlchemyIdempotencyStore` (database
+    table, inside a Unit of Work).
+    """
+
+    async def run(
+        self,
+        idempotency_key: str,
+        request_payload: Any,
+        operation: Callable[[], Awaitable[_ResultT]],
+        model: type[_ResultT],
+    ) -> _ResultT: ...
+
+
 class AbstractRepository(ABC, Generic[TModel, TId]):
     """CRUD + bulk + query contract implemented once per (model, backend) pair."""
 
     model: type[TModel]
+    #: Enforces ``idempotency_key`` on ``create``/``bulk_create``; ``None`` means
+    #: keys are rejected rather than ignored.
+    idempotency: IdempotencyGuard | None = None
+
+    async def _run_idempotent(
+        self,
+        idempotency_key: str | None,
+        operation_name: str,
+        payload: Any,
+        operation: Callable[[], Awaitable[_ResultT]],
+        result_model: type[_ResultT],
+    ) -> _ResultT:
+        """Run ``operation`` directly, or through :attr:`idempotency` when a key is given."""
+
+        if idempotency_key is None:
+            return await operation()
+        if self.idempotency is None:
+            from krossdb.core.exceptions import UnsupportedOperationError
+
+            raise UnsupportedOperationError(
+                f"{type(self).__name__}.{operation_name}() got an idempotency_key, but the "
+                "repository has no idempotency guard; pass idempotency=IdempotencyManager(...) "
+                "or SQLAlchemyIdempotencyStore(...) when creating it",
+                context={"operation": operation_name},
+            )
+        request = {
+            "repository": type(self).__name__,
+            "model": self.model.__name__,
+            "operation": operation_name,
+            "payload": payload,
+        }
+        return await self.idempotency.run(idempotency_key, request, operation, result_model)
+
+    def _entity_fingerprint(self, entity: TModel) -> dict[str, Any]:
+        """The fields the caller actually set, so auto-generated ids/timestamps don't break replays."""
+
+        return entity.model_dump(mode="json", exclude_unset=True)
+
+    def _bulk_result_model(self) -> type[BulkResult[TModel]]:
+        return cast("type[BulkResult[TModel]]", cast(Any, BulkResult)[self.model])
 
     # -- single-item CRUD ----------------------------------------------------
 
@@ -275,6 +340,7 @@ __all__ = [
     "AbstractRepository",
     "BulkResult",
     "FieldFilter",
+    "IdempotencyGuard",
     "Operator",
     "Page",
     "Specification",
