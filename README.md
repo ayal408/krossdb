@@ -187,6 +187,23 @@ A concurrent duplicate waits on the first request's row and then returns its
 result; if the first request rolled back, the key is free again. The
 cache-based `IdempotencyManager` is still there for non-relational stores.
 
+## Running numbers per parent
+
+`allocate_next_number()` hands out 1, 2, 3 ... per parent (order lines,
+invoice numbers per year) without two concurrent requests getting the same
+number. It locks until the Unit of Work ends: a PostgreSQL advisory lock per
+parent, or SQLite's write lock.
+
+```python
+from krossdb.uow.numbering import allocate_next_number
+
+async with SQLAlchemyUnitOfWork(adapter) as uow:
+    line_no = await allocate_next_number(adapter, order_lines, "line_no",
+                                         scope={"order_id": order.id})
+    await lines.create(OrderLine(order_id=order.id, line_no=line_no))
+    await uow.commit()
+```
+
 ## CLI
 
 ```bash

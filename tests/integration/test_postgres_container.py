@@ -287,3 +287,35 @@ async def test_idempotency_store_runs_concurrent_duplicates_exactly_once(
     assert calls == 1
     assert first == second
     assert (await widget_repo.count({"name": name})) == 1
+
+
+async def test_allocate_next_number_is_unique_under_concurrency(pg_adapter: PostgresAdapter) -> None:
+    from sqlalchemy import insert
+
+    from krossdb.uow.numbering import allocate_next_number
+
+    metadata = MetaData()
+    lines = Table(
+        f"order_lines_pg_it_{uuid.uuid4().hex[:8]}",
+        metadata,
+        Column("id", Integer, primary_key=True),
+        Column("order_id", String(36), nullable=False),
+        Column("line_no", Integer, nullable=False),
+    )
+    async with pg_adapter.acquire() as session:
+        await session.run_sync(lambda s: metadata.create_all(s.connection()))
+
+    async def add_line(order_id: str) -> int:
+        async with SQLAlchemyUnitOfWork(pg_adapter) as uow:
+            number = await allocate_next_number(pg_adapter, lines, "line_no", scope={"order_id": order_id})
+            async with pg_adapter.acquire() as session:
+                await session.execute(insert(lines).values(order_id=order_id, line_no=number))
+            await asyncio.sleep(0.05)
+            await uow.commit()
+        return number
+
+    a = await asyncio.gather(*(add_line("A") for _ in range(5)))
+    b = await asyncio.gather(*(add_line("B") for _ in range(2)))
+
+    assert sorted(a) == [1, 2, 3, 4, 5]
+    assert sorted(b) == [1, 2]
