@@ -49,9 +49,12 @@ def _clause_for_filter(filt: FieldFilter) -> Any:
     if operator is Operator.EQ:
         return value
     if operator is Operator.IS_NULL:
+        # Only an explicit False means "is not null", matching the relational
+        # adapter: FieldFilter.value defaults to None, and a bare IS_NULL
+        # filter must not silently flip to its opposite on this backend.
         # `{field: None}` already matches a missing field too, which is the
         # usual meaning of "is null"; `$ne: None` excludes both missing and null.
-        return None if value else {"$ne": None}
+        return {"$ne": None} if value is False else None
     if operator is Operator.CONTAINS:
         return {"$regex": re.escape(str(value))}
     if operator in _MONGO_OPERATORS:

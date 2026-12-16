@@ -115,7 +115,9 @@ def _matches_field_filter(entity: Any, filt: FieldFilter) -> bool:
     if operator is Operator.CONTAINS:
         return actual is not None and str(value) in str(actual)
     if operator is Operator.IS_NULL:
-        return (actual is None) is bool(value)
+        # Only an explicit False means "is not null"; FieldFilter.value
+        # defaults to None, which must still mean "is null".
+        return (actual is None) is (value is not False)
     from krossdb.core.exceptions import UnsupportedOperationError
 
     raise UnsupportedOperationError(f"Operator {operator!r} is not supported by _matches_criteria")

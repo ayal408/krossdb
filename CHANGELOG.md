@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `Operator.IS_NULL` with no `value` (it defaults to `None`) meant "is null" on
+  the relational backend but "is NOT null" on MongoDB, Qdrant and in-memory
+  `_matches_criteria`. Every backend now treats only an explicit `value=False`
+  as "is not null".
+- `SQLAlchemyRepository.bulk_update()` now runs each item in its own SAVEPOINT,
+  like `bulk_create()`. On Postgres a failed item inside a Unit of Work used to
+  abort the whole transaction, so every later item and the commit failed too.
+- `SQLAlchemyRepository.find()` now always orders by the primary key as a
+  tie-breaker, so pages fetched with `limit`/`offset` no longer repeat or skip
+  rows when no `sort` (or a non-unique one) is given.
+- An unknown column in `find()`/`count()` criteria, `sort` or `update()`
+  changes raises `ValidationError_` instead of a bare `KeyError` or a driver
+  compile error; `update()` with empty `changes` raises `ValidationError_`.
+- `SQLAlchemyRepository.update()` writes and reads back in one master session
+  instead of two.
+
 - `krossdb schema create` failed on every backend with `'Session' object has no
   attribute '_run_ddl_visitor'`: it passed an ORM `Session` to
   `MetaData.create_all()` instead of its `Connection`.

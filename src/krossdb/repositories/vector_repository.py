@@ -82,8 +82,10 @@ def _add_condition(filt: FieldFilter, must: list[Any], must_not: list[Any]) -> N
         # the closest Qdrant equivalent to a substring filter.
         must.append(FieldCondition(key=filt.field, match=MatchText(text=str(value))))
     elif operator is Operator.IS_NULL:
+        # Only an explicit False means "is not null" (FieldFilter.value
+        # defaults to None), matching the relational and document adapters.
         condition = IsNullCondition(is_null=PayloadField(key=filt.field))
-        (must if value else must_not).append(condition)
+        (must_not if value is False else must).append(condition)
     else:
         raise UnsupportedOperationError(
             f"Operator {operator!r} is not supported by the vector adapter"

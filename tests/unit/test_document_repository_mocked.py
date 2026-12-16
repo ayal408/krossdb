@@ -285,6 +285,16 @@ async def test_find_with_is_null_operator(repo, mock_collection):
     mock_collection.count_documents.assert_awaited_once_with({"tenant_id": {"$ne": None}})
 
 
+async def test_is_null_operator_without_value_means_is_null(repo, mock_collection):
+    # FieldFilter.value defaults to None; that must mean "is null" on every
+    # backend (as on the relational one), not flip to "is not null".
+    mock_collection.count_documents.return_value = 0
+
+    await repo.find([FieldFilter(field="tenant_id", operator=Operator.IS_NULL)])
+
+    mock_collection.count_documents.assert_awaited_once_with({"tenant_id": None})
+
+
 async def test_find_raises_for_unsupported_operator(repo, mock_collection):
     bogus_filter = FieldFilter.model_construct(field="quantity", operator="bogus", value=1)
 

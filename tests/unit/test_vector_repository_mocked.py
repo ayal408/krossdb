@@ -292,6 +292,17 @@ async def test_find_with_is_null_operator_false_builds_must_not_is_null_conditio
     assert query_filter.must_not[0].is_null.key == "name"
 
 
+async def test_find_with_is_null_operator_without_value_means_is_null(repo, mock_client):
+    # FieldFilter.value defaults to None; that must mean "is null", as on the
+    # relational and document backends.
+    await repo.find(criteria=[FieldFilter(field="name", operator=Operator.IS_NULL)])
+
+    _, kwargs = mock_client.scroll.call_args
+    query_filter = kwargs["scroll_filter"]
+    assert query_filter.must[0].is_null.key == "name"
+    assert query_filter.must_not is None
+
+
 async def test_find_raises_for_unsupported_operator(repo, mock_client):
     bogus_filter = FieldFilter.model_construct(field="quantity", operator="bogus", value=1)
 
