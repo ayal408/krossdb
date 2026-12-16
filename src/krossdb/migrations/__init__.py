@@ -7,6 +7,8 @@ Schema planning and numbered manifests require the ``migrations`` extra.
 
 from __future__ import annotations
 
+from krossdb.migrations.bootstrap import BootstrapResult, bootstrap, ensure_database
+from krossdb.migrations.diff import SqlDiff, SqlStatement, diff_sql, next_revision_path
 from krossdb.migrations.planner import SchemaChange, SchemaPlan, apply_schema, plan_schema
 from krossdb.migrations.runner import (
     MigrationRunner,
@@ -17,7 +19,7 @@ from krossdb.migrations.runner import (
 from krossdb.migrations.support import configure, sync_dsn_from_async
 
 __all__ = [
-    "MigrationRunner", "MigrationSpec", "SchemaChange", "SchemaPlan",
-    "apply_schema", "configure", "load_migrations", "load_sql_directory", "plan_schema",
-    "sync_dsn_from_async",
+    "BootstrapResult", "MigrationRunner", "MigrationSpec", "SchemaChange", "SchemaPlan",
+    "SqlDiff", "SqlStatement", "apply_schema", "bootstrap", "configure", "diff_sql", "ensure_database",
+    "load_migrations", "load_sql_directory", "next_revision_path", "plan_schema", "sync_dsn_from_async",
 ]

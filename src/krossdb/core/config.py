@@ -71,12 +71,47 @@ class ConnectionConfig(BaseModel):
     circuit_breaker: CircuitBreakerConfig = Field(default_factory=CircuitBreakerConfig)
     echo: bool = False
     isolation_level: str | None = None
+    statement_timeout_seconds: float | None = Field(
+        default=None, gt=0,
+        description="PostgreSQL only: cancel any statement that runs longer, set per transaction",
+    )
+    lock_timeout_seconds: float | None = Field(
+        default=None, gt=0,
+        description="PostgreSQL only: give up waiting for a row/table lock after this long",
+    )
+    idle_in_transaction_timeout_seconds: float | None = Field(
+        default=None, gt=0,
+        description="PostgreSQL only: end a session that keeps a transaction open and idle this long",
+    )
 
     @model_validator(mode="after")
     def _require_master(self) -> ConnectionConfig:
         if not any(n.role == RoutingRole.MASTER for n in self.nodes):
             raise ValueError(f"connection {self.name!r} must define at least one MASTER node")
         return self
+
+    @model_validator(mode="after")
+    def _timeouts_need_postgres(self) -> ConnectionConfig:
+        timeouts = (
+            self.statement_timeout_seconds,
+            self.lock_timeout_seconds,
+            self.idle_in_transaction_timeout_seconds,
+        )
+        if any(t is not None for t in timeouts) and self.kind is not DatabaseKind.POSTGRESQL:
+            raise ValueError(
+                f"connection {self.name!r}: statement/lock/idle timeouts are only supported on PostgreSQL"
+            )
+        return self
+
+    @property
+    def transaction_settings(self) -> dict[str, str]:
+        """PostgreSQL settings applied with ``SET LOCAL`` semantics at the start of each transaction."""
+        settings = {
+            "statement_timeout": self.statement_timeout_seconds,
+            "lock_timeout": self.lock_timeout_seconds,
+            "idle_in_transaction_session_timeout": self.idle_in_transaction_timeout_seconds,
+        }
+        return {name: f"{round(value * 1000)}ms" for name, value in settings.items() if value is not None}
 
     @property
     def master_nodes(self) -> list[NodeConfig]:

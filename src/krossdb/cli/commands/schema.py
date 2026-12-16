@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import json
+import re
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -239,3 +240,175 @@ async def _migration_command(
         await engine.dispose()
     if blocked:
         raise typer.Exit(code=2)
+
+
+@app.command("adopt")
+def adopt(
+    connection: str = typer.Option(..., "--connection"),
+    manifest: Path = typer.Option(
+        ..., "--manifest", help="The migration folder (NNNN_name.sql) or YAML/JSON manifest"
+    ),
+    legacy_table: str = typer.Option(
+        "schema_migrations", "--legacy-table", help="Table where the previous runner recorded applied versions"
+    ),
+    version_column: str = typer.Option("version", "--version-column"),
+    name_column: str = typer.Option(
+        "name", "--name-column", help="Recorded file name to cross-check; pass '' to skip the check"
+    ),
+    config: Path = typer.Option(Path("krossdb.yaml"), "--config", "-c"),
+) -> None:
+    """One-time takeover: mark the revisions another runner already applied as applied.
+
+    Run once per existing database, before the first `schema migrate` or
+    `schema bootstrap`. Nothing in the revisions is executed.
+    """
+    from krossdb.core.exceptions import KrossDBError
+
+    async def _run() -> tuple[int, ...]:
+        from sqlalchemy.ext.asyncio import create_async_engine
+
+        from krossdb.migrations import MigrationRunner, load_migrations
+        from krossdb.migrations.support import _load_master_dsn
+
+        engine = create_async_engine(_load_master_dsn(config, connection))
+        try:
+            runner = MigrationRunner(load_migrations(manifest, dialect=engine.dialect.name))
+            return await runner.adopt_async(
+                engine,
+                legacy_table=legacy_table,
+                version_column=version_column,
+                name_column=name_column or None,
+            )
+        finally:
+            await engine.dispose()
+
+    try:
+        adopted = asyncio.run(_run())
+    except KrossDBError as exc:
+        typer.secho(str(exc), fg=typer.colors.RED)
+        raise typer.Exit(code=1) from exc
+    typer.secho(f"Adopted revisions: {list(adopted)}", fg=typer.colors.GREEN)
+
+
+@app.command("bootstrap")
+def bootstrap_command(
+    connection: str = typer.Option(..., "--connection"),
+    schema_path: Path | None = typer.Option(
+        None, "--schema", help="Declarative schema (YAML/JSON or section-list db_config.json)"
+    ),
+    manifest: Path | None = typer.Option(
+        None, "--manifest", help="Migration folder (NNNN_name.sql) or YAML/JSON manifest"
+    ),
+    create_database: bool = typer.Option(
+        False, "--create-database", help="Create the database first if it doesn't exist"
+    ),
+    config: Path = typer.Option(Path("krossdb.yaml"), "--config", "-c"),
+) -> None:
+    """Startup in one step: create the database, add what the schema is missing, run migrations."""
+    from krossdb.core.exceptions import KrossDBError
+    from krossdb.migrations import bootstrap
+    from krossdb.migrations.support import _load_master_dsn
+
+    try:
+        result = asyncio.run(bootstrap(
+            _load_master_dsn(config, connection),
+            schema=schema_path,
+            migrations=manifest,
+            create_database=create_database,
+        ))
+    except KrossDBError as exc:
+        typer.secho(str(exc), fg=typer.colors.RED)
+        raise typer.Exit(code=1) from exc
+    typer.echo(json.dumps({
+        "database_created": result.database_created,
+        "schema_changes": [asdict(c) for c in result.schema_changes],
+        "skipped_changes": [asdict(c) for c in result.skipped_changes],
+        "routines": result.routines,
+        "applied_versions": list(result.applied_versions),
+    }, indent=2))
+
+
+@app.command("diff")
+def diff_command(
+    connection: str = typer.Option(..., "--connection"),
+    schema_path: Path = typer.Option(..., "--schema", help="Declarative schema (YAML/JSON or db_config.json)"),
+    migrations: Path | None = typer.Option(
+        None, "--migrations", help="Migration folder: write the SQL there as the next NNNN_name.sql"
+    ),
+    name: str = typer.Option("schema_changes", "--name", help="Name part of the new file"),
+    include_drops: bool = typer.Option(
+        False, "--include-drops", help="Also drop columns, indexes and constraints the schema no longer has"
+    ),
+    rename: list[str] = typer.Option(
+        [], "--rename", help="table.old_column=new_column; repeat for several renames"
+    ),
+    config: Path = typer.Option(Path("krossdb.yaml"), "--config", "-c"),
+) -> None:
+    """Write the SQL for changes bootstrap won't make by itself (type changes, renames, drops).
+
+    Compares the schema with the live database. Nothing is executed: review
+    the file, then deploy; it runs once on the next `schema bootstrap` or
+    `schema migrate`. Without --migrations the SQL is printed.
+    """
+    from krossdb.core.exceptions import KrossDBError
+
+    renames: dict[tuple[str, str], str] = {}
+    for item in rename:
+        match = re.match(r"^([^.=]+)\.([^.=]+)=([^.=]+)$", item)
+        if match is None:
+            typer.secho(f"--rename {item!r}: expected table.old_column=new_column", fg=typer.colors.RED)
+            raise typer.Exit(code=1)
+        renames[(match.group(1), match.group(2))] = match.group(3)
+
+    async def _run() -> tuple[Any, int]:
+        from sqlalchemy.ext.asyncio import create_async_engine
+
+        from krossdb.migrations import MigrationRunner, load_migrations
+        from krossdb.migrations.diff import diff_sql
+        from krossdb.migrations.support import _load_master_dsn
+        from krossdb.schema import build_metadata, load_schema_config
+
+        metadata = build_metadata(load_schema_config(schema_path))
+        engine = create_async_engine(_load_master_dsn(config, connection))
+        try:
+            pending = 0
+            async with engine.connect() as conn:
+                if migrations is not None:
+                    runner = MigrationRunner(load_migrations(migrations, dialect=engine.dialect.name))
+                    pending = len(await conn.run_sync(runner.pending))
+                    await conn.rollback()
+                result = await conn.run_sync(
+                    lambda c: diff_sql(c, metadata, include_drops=include_drops, renames=renames)
+                )
+            return result, pending
+        finally:
+            await engine.dispose()
+
+    try:
+        result, pending = asyncio.run(_run())
+        if pending:
+            typer.secho(
+                f"{pending} revision(s) in the folder are not applied to this database yet; "
+                "run `schema bootstrap` first so the comparison is current "
+                "(or delete an unapplied file to regenerate it).",
+                fg=typer.colors.RED,
+            )
+            raise typer.Exit(code=1)
+        sql = result.render()
+        if not result.statements:
+            typer.echo(sql)
+            typer.secho("No statements to write.", fg=typer.colors.GREEN)
+            return
+        if migrations is None:
+            typer.echo(sql)
+        else:
+            from krossdb.migrations.diff import next_revision_path
+
+            path = next_revision_path(migrations, name)
+            path.write_text(sql, encoding="utf-8")
+            typer.secho(f"Wrote {path}", fg=typer.colors.GREEN)
+    except KrossDBError as exc:
+        typer.secho(str(exc), fg=typer.colors.RED)
+        raise typer.Exit(code=1) from exc
+    for warning in result.warnings:
+        typer.secho(f"WARNING: {warning}", fg=typer.colors.YELLOW, err=True)
