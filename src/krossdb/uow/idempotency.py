@@ -8,7 +8,8 @@ service usually does: the replay record is a row in the same database, written
 in the same transaction as the business changes, so both commit or neither does.
 
 Concurrency: the record's primary key is ``(scope, idempotency_key)``. The
-store inserts a claim row *before* running the operation. A concurrent request
+store inserts a claim row *before* running the operation (and before any read
+of the table). A concurrent request
 with the same key blocks on that insert (PostgreSQL/MySQL row lock, SQLite
 database lock) until the first transaction ends: if it committed, the second
 one sees the stored response; if it rolled back, the second one runs the
@@ -112,9 +113,9 @@ class SQLAlchemyIdempotencyStore:
         )
 
         async with self.adapter.acquire(role=RoutingRole.MASTER) as session:
-            stored = await self._replay(session, key_filter, idempotency_key, fingerprint, model)
-            if stored is not None:
-                return stored
+            # Claim first, read only on conflict. Reading first would open a
+            # read snapshot (MySQL REPEATABLE READ) or a SQLite read lock that
+            # the later INSERT can't upgrade, turning a wait into an error.
             try:
                 # SAVEPOINT so a lost race doesn't abort the caller's transaction
                 # (PostgreSQL aborts the whole transaction on a failed INSERT).
@@ -129,7 +130,8 @@ class SQLAlchemyIdempotencyStore:
                             )
                         )
             except DuplicateRecordError:
-                # Another transaction committed this key while we waited on the insert.
+                # The key exists: committed by another request (the INSERT waited
+                # for it), or claimed earlier in this same transaction.
                 stored = await self._replay(session, key_filter, idempotency_key, fingerprint, model)
                 if stored is not None:
                     return stored
@@ -157,7 +159,11 @@ class SQLAlchemyIdempotencyStore:
         with translate_exceptions(table=self.table.name, op="idempotency_lookup"):
             row = (
                 await session.execute(
-                    select(self.table.c.fingerprint, self.table.c.response).where(key_filter)
+                    select(self.table.c.fingerprint, self.table.c.response)
+                    .where(key_filter)
+                    # A locking read sees the latest committed row even under
+                    # MySQL's REPEATABLE READ snapshot (SQLite ignores it).
+                    .with_for_update(read=True)
                 )
             ).first()
         if row is None:

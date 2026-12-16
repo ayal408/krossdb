@@ -179,3 +179,29 @@ async def test_default_table_definition(setup) -> None:
     assert store.table.name == "krossdb_idempotency"
     assert [c.name for c in store.table.primary_key.columns] == ["scope", "idempotency_key"]
     assert isinstance(store.table.c.idempotency_key.type, String)
+
+
+async def test_concurrent_duplicates_run_once_on_sqlite(setup) -> None:
+    import asyncio
+
+    adapter, repo, store = setup
+    calls = 0
+
+    async def place() -> Order:
+        nonlocal calls
+        calls += 1
+        order = await repo.create(Order(item="apple", quantity=1))
+        await asyncio.sleep(0.2)  # hold the write lock while the twin request waits
+        return order
+
+    async def request() -> Order:
+        async with SQLAlchemyUnitOfWork(adapter) as uow:
+            result = await store.run("same", {"item": "apple"}, place, Order)
+            await uow.commit()
+            return result
+
+    first, second = await asyncio.gather(request(), request())
+
+    assert calls == 1
+    assert first == second
+    assert await _count(adapter, repo.table) == 1
