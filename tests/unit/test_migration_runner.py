@@ -368,3 +368,22 @@ def test_cli_migrate_accepts_a_sql_folder(tmp_path):
     again = CliRunner().invoke(app, args)
     assert again.exit_code == 0, again.output
     assert "[]" in again.output
+
+
+def test_primary_key_change_on_existing_table_is_blocked(engine):
+    def widgets(*pk):
+        return SchemaConfig.model_validate({"tables": [{"name": "widgets", "columns": [
+            {"name": "id", "type": "string", "length": 36, "primary_key": "id" in pk, "required": True},
+            {"name": "tenant", "type": "string", "length": 36, "primary_key": "tenant" in pk,
+             "required": True},
+        ]}]})
+
+    with engine.begin() as c:
+        build_metadata(widgets("id")).create_all(c)
+    target = widgets("id", "tenant")
+    with engine.connect() as c:
+        plan = plan_schema(c, build_metadata(target))
+    # Only the key differs; Alembic alone reports nothing for it.
+    assert [(b.operation, b.table) for b in plan.blocked] == [("ChangePrimaryKeyOp", "widgets")]
+    with engine.connect() as c, pytest.raises(KrossDBError, match="Primary key"):
+        MigrationRunner([revision(definition=target.model_dump(mode="json", exclude_unset=True))]).apply(c)

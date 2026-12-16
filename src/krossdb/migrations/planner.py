@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import MetaData, select
+from sqlalchemy import MetaData, inspect, select
 from sqlalchemy.engine import Connection
 from sqlalchemy.sql.functions import FunctionElement
 
@@ -98,7 +98,31 @@ def plan_schema(connection: Connection, metadata: MetaData) -> SchemaPlan:
         operations.append(op)
 
     visit(script.upgrade_ops)
+    changes.extend(_primary_key_changes(connection, metadata))
     return SchemaPlan(tuple(changes), tuple(operations))
+
+
+def _primary_key_changes(connection: Connection, metadata: MetaData) -> list[SchemaChange]:
+    """Block primary-key changes on existing tables, which Alembic's comparison never emits.
+
+    Without this, extending ``PRIMARY KEY (id)`` to ``(id, tenant_id)`` on an
+    existing NOT NULL column produced an empty plan, and the revision was
+    recorded as applied while the database kept the old key.
+    """
+    inspector = inspect(connection)
+    changes: list[SchemaChange] = []
+    for table in metadata.tables.values():
+        if not inspector.has_table(table.name, schema=table.schema):
+            continue  # created by this plan, with the declared key
+        reflected = inspector.get_pk_constraint(table.name, schema=table.schema)
+        current = list(reflected.get("constrained_columns") or [])
+        target = [column.name for column in table.primary_key.columns]
+        if current != target:
+            changes.append(SchemaChange(
+                "ChangePrimaryKeyOp", table.name, ",".join(target), False,
+                f"Primary key changes ({current} -> {target}) require an explicit migration",
+            ))
+    return changes
 
 
 def apply_schema(connection: Connection, metadata: MetaData) -> SchemaPlan:
