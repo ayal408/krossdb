@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A detailed Hebrew user guide, `docs/guide-he.md`, with a PDF version
+  (`docs/krossdb-guide-he.pdf`, 9 diagrams), linked from the README.
 - Versioned schema migrations (brought over from the unmerged 0.2.0 branch,
   PR #37, onto the current `main`): `krossdb schema plan` compares a
   declarative schema with the live database, and `krossdb schema migrate`
