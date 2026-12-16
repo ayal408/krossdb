@@ -57,15 +57,24 @@ def _sqlalchemy_type(spec: ColumnSpec) -> TypeEngine[Any]:
     if spec.type is ColumnType.DATE:
         return Date()
     if spec.type is ColumnType.DATETIME:
-        # Always timezone-aware: krossdb's own Entity model uses tz-aware timestamps
+        # Timezone-aware by default: krossdb's own Entity model uses tz-aware timestamps
         # (see models/base.py), and a naive DateTime silently rejects them on Postgres.
-        return DateTime(timezone=True)
+        return DateTime(timezone=spec.timezone)
     if spec.type is ColumnType.UUID:
         return Uuid()
     if spec.type is ColumnType.JSON:
         from sqlalchemy import JSON
 
         return JSON()
+    if spec.type is ColumnType.JSONB:
+        from sqlalchemy import JSON
+        from sqlalchemy.dialects.postgresql import JSONB
+
+        return JSON().with_variant(JSONB(), "postgresql")
+    if spec.type is ColumnType.BINARY:
+        from sqlalchemy import LargeBinary
+
+        return LargeBinary()
     raise AssertionError(f"unhandled ColumnType: {spec.type!r}")  # pragma: no cover
 
 
@@ -98,6 +107,7 @@ def _build_table(spec: TableSpec, metadata: MetaData) -> Table:
             fk.columns,
             [f"{fk.ref_table}.{ref_col}" for ref_col in fk.ref_columns],
             ondelete=fk.on_delete,
+            name=fk.name,
         )
         for fk in spec.foreign_keys
     ]
