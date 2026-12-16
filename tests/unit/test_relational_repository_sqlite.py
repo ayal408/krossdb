@@ -26,8 +26,9 @@ from krossdb.core.exceptions import (
     DuplicateRecordError,
     RecordNotFoundError,
     UnsupportedOperationError,
+    ValidationError_,
 )
-from krossdb.interfaces.repository import FieldFilter, Operator
+from krossdb.interfaces.repository import FieldFilter, Operator, SortSpec
 from krossdb.models.base import Entity
 from krossdb.repositories.relational_repository import SQLAlchemyRepository
 from krossdb.uow.sqlalchemy_uow import SQLAlchemyUnitOfWork
@@ -130,7 +131,9 @@ async def test_update_readback_uses_master_not_replica(
     monkeypatch.setattr(sqlite_adapter, "acquire", tracked_acquire)
     updated = await widget_sql_repo.update(widget.id, {"quantity": 12})
     assert updated.quantity == 12
-    assert roles == [RoutingRole.MASTER, RoutingRole.MASTER]
+    # Write and read-back share one master session (and transaction), so the
+    # read-back can never be served by a lagging replica.
+    assert roles == [RoutingRole.MASTER]
 
 
 async def test_delete_is_committed_immediately_outside_a_uow(
@@ -407,6 +410,106 @@ async def test_find_raises_for_unsupported_operator(widget_sql_repo: SQLAlchemyR
 
     with pytest.raises(UnsupportedOperationError):
         await widget_sql_repo.find([bogus_filter])
+
+
+async def test_find_with_unknown_field_raises_validation_error(
+    widget_sql_repo: SQLAlchemyRepository,
+) -> None:
+    with pytest.raises(ValidationError_, match="nope"):
+        await widget_sql_repo.find({"nope": 1})
+    with pytest.raises(ValidationError_, match="nope"):
+        await widget_sql_repo.find(sort=[SortSpec(field="nope")])
+
+
+async def test_update_with_unknown_or_no_fields_raises_validation_error(
+    widget_sql_repo: SQLAlchemyRepository,
+) -> None:
+    widget = await widget_sql_repo.create(Widget(name="validate-me", quantity=1))
+
+    with pytest.raises(ValidationError_, match="nope"):
+        await widget_sql_repo.update(widget.id, {"nope": 1})
+    with pytest.raises(ValidationError_):
+        await widget_sql_repo.update(widget.id, {})
+
+
+async def test_find_pages_are_stable_without_explicit_sort(
+    widget_sql_repo: SQLAlchemyRepository,
+) -> None:
+    widgets = [Widget(name=f"page-{i}", quantity=1) for i in range(5)]
+    await widget_sql_repo.bulk_create(widgets)
+
+    seen = []
+    for offset in range(0, 5, 2):
+        page = await widget_sql_repo.find({"quantity": 1}, limit=2, offset=offset)
+        seen.extend(w.id for w in page.items)
+
+    # Every row appears exactly once across pages, ordered by primary key.
+    assert seen == sorted(w.id for w in widgets)
+
+
+async def test_find_sorts_by_field_then_by_primary_key(
+    widget_sql_repo: SQLAlchemyRepository,
+) -> None:
+    widgets = [Widget(name=f"tie-{i}", quantity=i % 2) for i in range(4)]
+    await widget_sql_repo.bulk_create(widgets)
+
+    page = await widget_sql_repo.find(sort=[SortSpec(field="quantity", descending=True)])
+
+    expected = sorted(widgets, key=lambda w: (-w.quantity, w.id))
+    assert [w.id for w in page.items] == [w.id for w in expected]
+
+
+async def test_bulk_update_inside_uow_isolates_failing_items(
+    sqlite_adapter: SQLiteAdapter, widget_sql_repo: SQLAlchemyRepository
+) -> None:
+    w1 = await widget_sql_repo.create(Widget(name="bu-1", quantity=1))
+    w2 = await widget_sql_repo.create(Widget(name="bu-2", quantity=2))
+    w3 = await widget_sql_repo.create(Widget(name="bu-3", quantity=3))
+
+    async with SQLAlchemyUnitOfWork(sqlite_adapter) as uow:
+        result = await widget_sql_repo.bulk_update(
+            {
+                w1.id: {"quantity": 10},
+                w2.id: {"name": "bu-1"},  # collides with w1's unique name
+                w3.id: {"quantity": 30},
+            }
+        )
+        await uow.commit()
+
+    assert result.success_count == 2
+    assert list(result.failed) == [1]
+    # Each item runs in its own SAVEPOINT: the failure is rolled back alone,
+    # and the items before and after it are committed with the UoW.
+    assert (await widget_sql_repo.get_by_id(w1.id)).quantity == 10
+    assert (await widget_sql_repo.get_by_id(w2.id)).name == "bu-2"
+    assert (await widget_sql_repo.get_by_id(w3.id)).quantity == 30
+
+
+async def test_uow_rollback_undoes_bulk_update_issued_first(
+    sqlite_adapter: SQLiteAdapter, widget_sql_repo: SQLAlchemyRepository
+) -> None:
+    # bulk_update's first statement is a SAVEPOINT. Without a real outer
+    # BEGIN, SQLite would commit on RELEASE and the rollback couldn't undo it.
+    widget = await widget_sql_repo.create(Widget(name="first-bulk-update", quantity=1))
+
+    async with SQLAlchemyUnitOfWork(sqlite_adapter) as uow:
+        await widget_sql_repo.bulk_update({widget.id: {"quantity": 9}})
+        await uow.rollback()
+
+    assert (await widget_sql_repo.get_by_id(widget.id)).quantity == 1
+
+
+async def test_uow_rollback_undoes_bulk_create_issued_first(
+    sqlite_adapter: SQLiteAdapter, widget_sql_repo: SQLAlchemyRepository
+) -> None:
+    widget = Widget(name="first-bulk-create", quantity=1)
+
+    with pytest.raises(ValueError):
+        async with SQLAlchemyUnitOfWork(sqlite_adapter):
+            await widget_sql_repo.bulk_create([widget])
+            raise ValueError("business rule failed after the write")
+
+    assert await widget_sql_repo.get_by_id(widget.id) is None
 
 
 async def test_uow_commit_persists_changes(sqlite_adapter: SQLiteAdapter, widget_sql_repo) -> None:
