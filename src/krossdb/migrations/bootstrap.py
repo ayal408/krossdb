@@ -134,21 +134,35 @@ async def bootstrap(
     call changes nothing. Changes that would alter or drop existing
     definitions are returned in ``skipped_changes`` and never executed; put
     those in a numbered migration.
+
+    Order: the schema step runs first so that SQL files can alter the tables
+    it creates. When the manifest's revisions carry their own schema
+    snapshots, the revisions run first and the schema step after them.
     """
     created = await ensure_database(dsn) if create_database else False
     engine = create_async_engine(dsn)
     try:
         schema_path = Path(schema) if schema is not None else None
-        async with engine.connect() as connection:
-            applied, skipped, routines = await connection.run_sync(
-                lambda c: _schema_step(c, schema_path, lock_timeout_ms)
-            )
-        versions: tuple[int, ...] = ()
+        runner = None
         if migrations is not None:
             runner = MigrationRunner(
                 load_migrations(migrations, dialect=engine.dialect.name),
                 lock_timeout_ms=lock_timeout_ms,
             )
+        # Revisions that carry their own schema snapshots must replay before the
+        # latest schema is applied, or an older snapshot sees the newer columns
+        # as blocked drops.
+        snapshots_first = runner is not None and any(
+            spec.schema_config is not None for spec in runner.migrations
+        )
+        versions: tuple[int, ...] = ()
+        if snapshots_first and runner is not None:
+            versions = await runner.apply_async(engine)
+        async with engine.connect() as connection:
+            applied, skipped, routines = await connection.run_sync(
+                lambda c: _schema_step(c, schema_path, lock_timeout_ms)
+            )
+        if runner is not None and not snapshots_first:
             versions = await runner.apply_async(engine)
     finally:
         await engine.dispose()

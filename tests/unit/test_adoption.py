@@ -278,3 +278,23 @@ def test_skip_blocked_leaves_a_changed_index_with_the_same_name_alone(engines):
     with engine.connect() as connection:
         indexes = inspect(connection).get_indexes("items")
     assert [i["column_names"] for i in indexes if i["name"] == "ix_items_key"] == [["a"]]
+
+
+_EXAMPLE_MANIFEST = Path(__file__).resolve().parents[2] / "examples" / "migrations.yaml"
+
+
+async def test_bootstrap_replays_schema_snapshots_before_the_latest_schema(tmp_path):
+    manifest = _EXAMPLE_MANIFEST
+    latest = yaml.safe_load(manifest.read_text(encoding="utf-8"))["migrations"][-1]["schema"]
+    schema = tmp_path / "schema.yaml"
+    schema.write_text(yaml.safe_dump(latest), encoding="utf-8")
+    dsn = f"sqlite+aiosqlite:///{tmp_path / 'snap.db'}"
+
+    first = await bootstrap(dsn, schema=schema, migrations=manifest, create_database=True)
+    assert first.applied_versions == (1, 2)
+    assert first.schema_changes == ()
+    assert first.skipped_changes == ()
+
+    second = await bootstrap(dsn, schema=schema, migrations=manifest)
+    assert second.applied_versions == ()
+    assert second.schema_changes == ()
