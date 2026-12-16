@@ -224,7 +224,7 @@ class AbstractRepository(ABC, Generic[TModel, TId]):
         return await self._run_idempotent(
             idempotency_key,
             "create",
-            self._entity_fingerprint(entity),
+            lambda: self._entity_fingerprint(entity),
             lambda: insert(entity),
             self.model,
         )
@@ -240,7 +240,7 @@ class AbstractRepository(ABC, Generic[TModel, TId]):
         return await self._run_idempotent(
             idempotency_key,
             "bulk_create",
-            [self._entity_fingerprint(entity) for entity in entities],
+            lambda: [self._entity_fingerprint(entity) for entity in entities],
             lambda: insert(entities),
             self._bulk_result_model(),
         )
@@ -249,11 +249,15 @@ class AbstractRepository(ABC, Generic[TModel, TId]):
         self,
         idempotency_key: str | None,
         operation_name: str,
-        payload: Any,
+        payload: Callable[[], Any],
         operation: Callable[[], Awaitable[_ResultT]],
         result_model: type[_ResultT],
     ) -> _ResultT:
-        """Run ``operation`` directly, or through :attr:`idempotency` when a key is given."""
+        """Run ``operation`` directly, or through :attr:`idempotency` when a key is given.
+
+        ``payload`` is only built when a key is given, so keyless calls never pay
+        for (or fail on) fingerprinting.
+        """
 
         if idempotency_key is None:
             return await operation()
@@ -268,16 +272,26 @@ class AbstractRepository(ABC, Generic[TModel, TId]):
             )
         request = {
             "repository": type(self).__name__,
+            "resource": self._idempotency_resource(),
             "model": self.model.__name__,
             "operation": operation_name,
-            "payload": payload,
+            "payload": payload(),
         }
         return await self.idempotency.run(idempotency_key, request, operation, result_model)
 
-    def _entity_fingerprint(self, entity: TModel) -> dict[str, Any]:
-        """The fields the caller actually set, so auto-generated ids/timestamps don't break replays."""
+    def _idempotency_resource(self) -> str:
+        """Where writes go (connection + table/collection), so a key reused on another target conflicts."""
 
-        return entity.model_dump(mode="json", exclude_unset=True)
+        return type(self).__name__
+
+    def _entity_fingerprint(self, entity: TModel) -> dict[str, Any]:
+        """The fields the caller actually set, so auto-generated ids/timestamps don't break replays.
+
+        Python mode: binary fields stay ``bytes`` (the guards serialize with ``default=str``)
+        instead of failing a UTF-8 decode.
+        """
+
+        return entity.model_dump(mode="python", exclude_unset=True)
 
     def _bulk_result_model(self) -> type[BulkResult[TModel]]:
         return cast("type[BulkResult[TModel]]", cast(Any, BulkResult)[self.model])

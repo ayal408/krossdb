@@ -106,6 +106,9 @@ class MongoDBRepository(AbstractRepository[TModel, TId]):
         self.id_field = id_field
         self.idempotency = idempotency
 
+    def _idempotency_resource(self) -> str:
+        return f"{self.adapter.config.name}:{self.collection_name}"
+
     def _doc_to_model(self, doc: Mapping[str, Any]) -> TModel:
         clean = dict(doc)
         clean.pop("_id", None)

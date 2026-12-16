@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from sqlalchemy import MetaData
 
 from krossdb.adapters.relational.sqlite import SQLiteAdapter
 from krossdb.core.context import tenant_scope
@@ -134,3 +135,26 @@ async def test_tenant_scoped_repository_passes_the_key_through(env: Setup) -> No
         again = await scoped.create(Order(item="book", quantity=1), idempotency_key="k1")
     assert again.id == first.id
     assert await _rows(env) == 1
+
+
+async def test_same_key_on_another_table_is_a_conflict_not_a_replay(env: Setup) -> None:
+    adapter, plain, _ = env
+    guard = IdempotencyManager(FakeCache())  # type: ignore[arg-type]
+    first = SQLAlchemyRepository(adapter, plain.table, Order, idempotency=guard)
+    other_table = plain.table.to_metadata(MetaData(), name="orders_archive")
+    other = SQLAlchemyRepository(adapter, other_table, Order, idempotency=guard)
+    await first.create(Order(item="book", quantity=1), idempotency_key="k1")
+    with pytest.raises(IdempotencyConflictError):
+        await other.create(Order(item="book", quantity=1), idempotency_key="k1")
+
+
+async def test_keyless_create_does_not_fingerprint(env: Setup, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _cache_repo(env)
+
+    def boom(entity: Order) -> dict[str, Any]:
+        raise AssertionError("fingerprint built without a key")
+
+    monkeypatch.setattr(repo, "_entity_fingerprint", boom)
+    await repo.create(Order(item="book", quantity=1))
+    await repo.bulk_create([Order(item="book", quantity=1)])
+    assert await _rows(env) == 2

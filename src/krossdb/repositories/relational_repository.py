@@ -149,6 +149,9 @@ class SQLAlchemyRepository(AbstractRepository[TModel, TId]):
         self.id_column = id_column
         self.idempotency = idempotency
 
+    def _idempotency_resource(self) -> str:
+        return f"{self.adapter.config.name}:{self.table.fullname}"
+
     def _row_to_model(self, row: RowMapping) -> TModel:
         return self.model.model_validate(dict(row))
 

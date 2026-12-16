@@ -128,6 +128,9 @@ class QdrantRepository(AbstractRepository[TModel, TId]):
         self.model = model
         self.idempotency = idempotency
 
+    def _idempotency_resource(self) -> str:
+        return f"{self.adapter.config.name}:{self.collection_name}"
+
     def _entity_to_point(self, entity: TModel) -> PointStruct:
         data = entity.model_dump(mode="json")
         vector = data.pop("vector")
