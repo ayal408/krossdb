@@ -1,6 +1,6 @@
 # מדריך מקיף לספריית krossdb
 
-> גרסת הספריה במדריך: **0.3.0** (ענף `main`, דצמבר 2026, כולל השינויים שמוזגו ב-PR 61–65).
+> גרסת הספריה במדריך: **0.3.0** (ענף `main`, דצמבר 2026, כולל השינויים שמוזגו ב-PR 61–65 ו-67).
 > כל דוגמאות הקוד בפרקים 4–13 הורצו בפועל מול SQLite לפני כתיבת המדריך.
 
 ---
@@ -492,7 +492,7 @@ await repo.count([FieldFilter(field="note", operator=Operator.IS_NULL, value=Fal
 
 שם שדה שלא קיים → `ValidationError_`. אופרטור שהמסד לא יודע לבטא → `UnsupportedOperationError` (לעולם לא "בערך").
 
-> אין כרגע "או" (OR). לשאילתות מורכבות עבור ישירות ל-SQLAlchemy דרך `adapter.acquire()` (ראה 9.5).
+> אין כרגע "או" (OR). לשאילתות מורכבות עבור ישירות ל-SQLAlchemy דרך `adapter.acquire()` (ראה 9.7).
 
 ### 7.3 מיון
 
@@ -600,13 +600,55 @@ async with SQLAlchemyUnitOfWork(adapter) as uow:
 
 כל קריאה בודדת ל-repository היא טרנזקציה קצרה משלה ונשמרת מיד (כמו autocommit).
 
-### 9.4 בטיחות במקביליות
+### 9.4 טרנזקציה נפרדת בתוך Unit of Work: `separate()`
+
+לפעמים צריך לשמור משהו **גם אם הטרנזקציה הגדולה תתבטל**: שורת יומן, סימון "ניסיון חיוב", רישום שגיאה. `adapter.separate()` פותח חיבור נפרד עם טרנזקציה משלו:
+
+```python
+async with SQLAlchemyUnitOfWork(adapter) as uow:
+    await payments.create(payment)
+
+    async with adapter.separate():           # חיבור וטרנזקציה נפרדים
+        await audit.create(AuditRow(action="charge-attempt"))
+
+    raise PaymentFailed()   # התשלום מתבטל, שורת היומן נשארת
+```
+
+- בתוך הבלוק כל ה-repositories וה-`acquire()` עובדים על החיבור הנפרד.
+- ביציאה תקינה מהבלוק: commit. שגיאה בתוך הבלוק: rollback של הבלוק בלבד.
+- **זהירות:** לא לעדכן ב-`separate()` שורה שהטרנזקציה הגדולה כבר נעלה. החיבור הנפרד יחכה לגדולה והגדולה מחכה לו. עם `lock_timeout` (9.5) תקבלו `QueryTimeoutError` במקום המתנה אינסופית.
+
+### 9.5 הגבלות זמן לכל טרנזקציה (PostgreSQL)
+
+```python
+ConnectionConfig(
+    name="main", kind=DatabaseKind.POSTGRESQL, nodes=[...],
+    statement_timeout_seconds=30,             # שאילתה אחת לא תרוץ יותר מ-30 שניות
+    lock_timeout_seconds=5,                   # המתנה לנעילה עד 5 שניות
+    idle_in_transaction_timeout_seconds=60,   # טרנזקציה פתוחה שלא עושה כלום
+)
+```
+
+הערכים נקבעים בתחילת **כל** טרנזקציה (כמו `SET LOCAL`), ולא נשארים על החיבור אחרי שהוא חוזר ל-Pool. שאילתה שעוברת את הזמן נעצרת ומגיעה כ-`QueryTimeoutError`:
+
+```python
+from krossdb.core.exceptions import QueryTimeoutError
+
+try:
+    report = await reports.find_many(...)
+except QueryTimeoutError:
+    raise HTTPException(503, "המסד עמוס, נסו שוב")
+```
+
+`QueryTimeoutError` היא `QueryError`: היא לא פותחת את ה-Circuit Breaker ולא גורמת לניסיונות חוזרים. בכל מסד אחר מלבד PostgreSQL ההגדרות האלה נדחות כבר בטעינת ההגדרות.
+
+### 9.6 בטיחות במקביליות
 
 החיבור לטרנזקציה נשמר ב-`contextvars`, כלומר לכל משימת asyncio (לכל בקשה) יש טרנזקציה משלה. שתי בקשות שרצות במקביל על אותו adapter לא מתערבבות.
 
 אפשר לבדוק אם אתה בתוך Unit of Work: `adapter.in_unit_of_work`.
 
-### 9.5 SQL ישיר בתוך אותה טרנזקציה
+### 9.7 SQL ישיר בתוך אותה טרנזקציה
 
 ```python
 from sqlalchemy import text
@@ -644,6 +686,7 @@ KrossDBError
 ├── CircuitBreakerOpenError
 ├── HealthCheckFailedError
 ├── QueryError
+│   ├── QueryTimeoutError          (statement_timeout / lock_timeout, 9.5)
 │   └── IntegrityViolationError
 │       └── DuplicateRecordError
 ├── RecordNotFoundError            (.entity, .identifier)
@@ -1064,7 +1107,7 @@ krossdb schema plan --connection primary --schema schema.yaml --config krossdb.y
 קוד יציאה: **0** = הכל אוטומטי או אין שינויים, **2** = יש שינויים שדורשים מיגרציה מפורשת, **1** = שגיאה. נוח ל-CI.
 
 מה אוטומטי: טבלאות חדשות, עמודות חסרות, אינדקסים, מפתחות זרים, אילוצי UNIQUE.
-מה **לא** אוטומטי (צריך מיגרציה מפורשת): שינוי סוג, ברירת מחדל, NULL/NOT NULL, שינוי שם, מחיקת עמודה. עמודה שהוסרה מהקובץ מדווחת כ"מחיקה חסומה" ולא נמחקת. טבלאות שלא מופיעות בקובץ לא נוגעים בהן.
+מה **לא** אוטומטי (צריך מיגרציה מפורשת): שינוי סוג, ברירת מחדל, NULL/NOT NULL, שינוי שם, מחיקת עמודה. עמודה שהוסרה מהקובץ מדווחת כ"מחיקה חסומה" ולא נמחקת. טבלאות שלא מופיעות בקובץ לא נוגעים בהן. את קובץ ה-SQL לשינויים האלה `krossdb schema diff` כותב בשבילכם (16.7).
 
 ### 16.2 קובץ גרסאות (Manifest)
 
@@ -1164,7 +1207,96 @@ with engine.connect() as conn:      # חיבור "נקי", בלי begin() חיצ
 
 תצוגה בלבד: `runner.pending(conn)` או `plan_schema(conn, metadata)`.
 
-### 16.6 Alembic
+### 16.6 הקמה אוטומטית בעליית האתר: `bootstrap`
+
+הדרך הפשוטה ביותר: קריאה אחת בעליית האתר. אם המסד לא קיים, הוא נוצר. אחר כך הטבלאות, הפונקציות והטריגרים, ובסוף קובצי ה-SQL שעוד לא רצו.
+
+```python
+from contextlib import asynccontextmanager
+from krossdb.migrations import bootstrap
+
+@asynccontextmanager
+async def lifespan(app):
+    result = await bootstrap(
+        "postgresql+asyncpg://app:secret@db/shop",
+        schema="schema.json",          # הטבלאות (YAML/JSON, כולל פורמט db_config.json)
+        migrations="migrations/",      # תיקיית NNNN_name.sql (לא חובה)
+        create_database=True,          # אם shop לא קיים, ייצור אותו
+    )
+    await factory.connect_all()
+    yield
+    await factory.disconnect_all()
+```
+
+או מהשורה, למשל בשלב ה-deploy:
+
+```bash
+krossdb schema bootstrap --connection main --schema schema.json \
+    --manifest migrations/ --create-database
+```
+
+| מצב | מה `bootstrap` עושה |
+|---|---|
+| המסד לא קיים | יוצר אותו (PostgreSQL: `CREATE DATABASE`, SQLite: הקובץ) |
+| טבלה או עמודה חדשה בקובץ | מוסיף |
+| אינדקס, מפתח זר, UNIQUE חדשים | מוסיף |
+| טבלה שהוסרה מהקובץ | לא נוגע. הטבלה והנתונים נשארים |
+| עמודה שהוסרה, שינוי סוג או שינוי שם | מדלג ומחזיר ב-`result.skipped_changes`. הנתונים נשארים |
+| קובצי SQL חדשים | מריץ פעם אחת |
+| הרצה שנייה בלי שינוי | לא עושה כלום |
+
+הכל רץ תחת נעילה, כך ששני מופעים שעולים יחד לא מתנגשים. התוצאה: `database_created`, `schema_changes`, `skipped_changes`, `routines`, `applied_versions`.
+
+כשה-manifest הוא קובץ YAML עם תמונות `schema` לכל גרסה (16.2), `bootstrap` מריץ קודם את הגרסאות ורק אחר כך את קובץ הסכימה העדכני.
+
+### 16.7 שינוי ומחיקה: `schema diff` (כמו `dotnet ef migrations add`)
+
+משנים את `schema.json`, ומריצים:
+
+```bash
+krossdb schema diff --connection main --schema schema.json --migrations migrations/ \
+    --name types --rename customers.tel=phone
+# Wrote migrations/0005_types.sql
+```
+
+הפקודה משווה את הקובץ למסד החי וכותבת את הקובץ הממוספר הבא. **שום דבר לא רץ** עד ה-`bootstrap` הבא, כך שאפשר לקרוא ולערוך:
+
+```sql
+-- WARNING: customers.name: VARCHAR(50) -> VARCHAR(30) is shorter; longer values make the migration fail
+ALTER TABLE customers ALTER COLUMN name TYPE VARCHAR(30) USING name::VARCHAR(30);
+
+-- WARNING: customers.qty: VARCHAR(10) -> INTEGER converts every value; ...
+ALTER TABLE customers ALTER COLUMN qty TYPE INTEGER USING qty::INTEGER;
+
+ALTER TABLE customers DROP COLUMN IF EXISTS phone;
+ALTER TABLE customers RENAME COLUMN tel TO phone;
+```
+
+| שינוי בקובץ | מה נכתב |
+|---|---|
+| שינוי סוג | `ALTER COLUMN ... TYPE` (ב-PostgreSQL עם `USING`), עם WARNING אם ערכים עלולים להיחתך או להיכשל בהמרה |
+| שינוי שם (`--rename table.old=new`) | `RENAME COLUMN`. הנתונים עוברים לשם החדש |
+| שינוי שם בלי `--rename` | הפקודה רואה עמודה ישנה ועמודה חדשה, ומציעה את `--rename` בהערה |
+| אינדקס שהשתנה באותו שם | `DROP INDEX` ואחריו `CREATE INDEX` |
+| עמודה, אינדקס או אילוץ שהוסרו | רק עם `--include-drops`, ועם WARNING "deletes column ... and all its data". בלי הדגל: הערה בלבד |
+| טבלה שהוסרה | לעולם לא נמחקת |
+
+- בלי `--migrations` ה-SQL מודפס למסך ולא נכתב קובץ.
+- אם בתיקייה יש קובץ שעוד לא רץ על המסד, הפקודה מסרבת (ההשוואה לא תהיה נכונה). מריצים `bootstrap`, או מוחקים את הקובץ שעוד לא הועלה ומייצרים מחדש.
+- מתוך Python: `diff_sql(connection, metadata, include_drops=..., renames={("customers", "tel"): "phone"})`.
+
+### 16.8 קליטת מסד קיים: `schema adopt`
+
+מסד שכלי אחר כבר הריץ עליו קובצי SQL ורשם אותם בטבלה משלו (למשל `schema_migrations` עם עמודות `version` ו-`name`). פעם אחת:
+
+```bash
+krossdb schema adopt --connection main --manifest migrations/
+# Adopted revisions: [1, 2, 3]
+```
+
+הפקודה מעתיקה את הרישום ל-`krossdb_schema_migrations` **בלי להריץ** אף קובץ. מכאן `bootstrap` ממשיך מהקובץ הבא. היא מסרבת אם כבר יש היסטוריה של krossdb, אם רשומה גרסה שאין בתיקייה, אם הגרסאות אינן הראשונות ברצף, או אם שם קובץ שונה. שמות אחרים: `--legacy-table`, `--version-column`, `--name-column` (`''` מדלג על בדיקת השם).
+
+### 16.9 Alembic
 
 ```bash
 pip install "krossdb[migrations]"
@@ -1189,6 +1321,9 @@ alembic upgrade head
 | `krossdb schema plan --connection X --schema schema.yaml` | השוואה בלבד, JSON, קוד יציאה 0/1/2 |
 | `krossdb schema migrate --connection X --manifest migrations.yaml [--dry-run]` | מריץ גרסאות ממוספרות |
 | `krossdb schema migrate --connection X --manifest migrations/` | מריץ תיקיית `.sql` |
+| `krossdb schema bootstrap --connection X --schema s.json --manifest migrations/ [--create-database]` | יוצר מסד אם חסר, טבלאות, פונקציות וקובצי SQL (16.6) |
+| `krossdb schema diff --connection X --schema s.json --migrations migrations/ [--rename t.old=new] [--include-drops]` | כותב קובץ SQL לשינוי סוג, שינוי שם ומחיקה (16.7) |
+| `krossdb schema adopt --connection X --manifest migrations/` | קליטת מסד שכלי אחר כבר יצר (16.8) |
 | `krossdb schema init-migrations --connection X --metadata mod:attr` | פרויקט Alembic מוכן |
 
 לכל פקודה: `-c` / `--config` לנתיב קובץ ההגדרות (ברירת מחדל `krossdb.yaml`), ו-`--help` לעזרה.
@@ -1563,6 +1698,9 @@ mypy src
 | `NoActiveTransactionError` מ-idempotency / numbering | קריאה מחוץ ל-Unit of Work | לעטוף ב-`async with SQLAlchemyUnitOfWork(...)` |
 | `database is locked` ב-SQLite עם numbering | קריאה מהמסד לפני `allocate_next_number` | לקרוא לה ראשונה בטרנזקציה |
 | `TenantContextMissingError` | שימוש ב-`TenantScopedRepository` בלי `tenant_scope` | לעטוף ב-`with tenant_scope(...)` |
+| `QueryTimeoutError` | שאילתה עברה את `statement_timeout_seconds` או חיכתה לנעילה יותר מ-`lock_timeout_seconds` | לבדוק את השאילתה או נעילה מטרנזקציה אחרת (9.5) |
+| `schema diff`: "revision(s) ... are not applied" | בתיקייה קובץ שעוד לא רץ על המסד | להריץ `bootstrap`, או למחוק את הקובץ שלא הועלה ולייצר מחדש |
+| `schema adopt`: "adopt runs only once" | כבר יש היסטוריה של krossdb במסד | אין צורך להריץ שוב |
 | `CircuitBreakerOpenError` | המסד לא זמין, המפסק פתוח | לבדוק את המסד. יחזור לבד אחרי `recovery_timeout_seconds` |
 | `schema plan` מחזיר קוד 2 | יש שינוי שדורש מיגרציה מפורשת | לכתוב גרסה עם `sql` |
 | שגיאת checksum ב-migrate | נערכה גרסה שכבר הורצה | להחזיר את הקובץ למצבו ולהוסיף גרסה חדשה |
@@ -1589,7 +1727,7 @@ from krossdb.events.outbox import SQLAlchemyOutboxStore
 from krossdb.events.relay import OutboxRelay
 from krossdb.multitenancy.context import TenantScopedRepository
 from krossdb.schema import build_metadata, load_schema_config
-from krossdb.migrations import MigrationRunner, load_migrations, plan_schema
+from krossdb.migrations import MigrationRunner, bootstrap, diff_sql, load_migrations, plan_schema
 from krossdb.core.exceptions import DuplicateRecordError, IdempotencyConflictError
 
 # ---- Repository ----
@@ -1615,6 +1753,8 @@ krossdb schema create  --connection primary --schema schema.yaml
 krossdb schema plan    --connection primary --schema schema.yaml
 krossdb schema migrate --connection primary --manifest migrations/ --dry-run
 krossdb schema migrate --connection primary --manifest migrations/
+krossdb schema bootstrap --connection primary --schema schema.yaml --manifest migrations/ --create-database
+krossdb schema diff     --connection primary --schema schema.yaml --migrations migrations/
 ```
 
 ---
