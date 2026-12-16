@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `krossdb schema migrate --manifest` also accepts a folder of
   `NNNN_name.sql` files (`load_sql_directory()` from Python), one revision
   per file.
+- `load_schema_config()` also reads the section-list `db_config.json` format
+  of Amandex (`tables`, `fk`, `unique`, `indexes`, `functions`, `triggers`),
+  and `krossdb schema create` runs its functions and triggers on PostgreSQL
+  (`load_schema_routines()` from Python).
 - `allocate_next_number()` (`krossdb.uow.numbering`): per-parent running
   numbers (e.g. order line 1, 2, 3) that stay unique under concurrent
   requests, as in Amandex's `insert_with_next_number`. PostgreSQL and SQLite.
