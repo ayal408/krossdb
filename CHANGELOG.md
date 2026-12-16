@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A detailed Hebrew user guide, `docs/guide-he.md`, with a PDF version
+  (`docs/krossdb-guide-he.pdf`, 9 diagrams), linked from the README.
 - `krossdb schema diff` (`diff_sql()` from Python): compares the declarative
   schema with the live database and writes the SQL that `bootstrap` won't run
   by itself (column type changes with `USING` on PostgreSQL, indexes changed

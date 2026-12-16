@@ -51,6 +51,14 @@ supports an idempotency key; every raised error is a `KrossDBError` subclass
 (driver exceptions are translated centrally in
 `core/exception_mapper.py`, never leaked to callers).
 
+## Documentation
+
+- [Hebrew user guide](docs/guide-he.md) (מדריך שימוש מקיף בעברית), also as a
+  [PDF with diagrams](docs/krossdb-guide-he.pdf): setup, repositories,
+  Unit of Work, idempotency, numbering, outbox, multi-tenancy, declarative
+  schema, migrations, CLI and a minimal-usage chapter.
+- [Schema migrations guide](docs/schema-migrations.md)
+
 ## Installation
 
 ```bash
