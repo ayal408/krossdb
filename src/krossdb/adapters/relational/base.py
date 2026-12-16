@@ -68,9 +68,12 @@ class SQLAlchemyAdapter(AbstractDatabaseAdapter[AsyncSession]):
         # QueuePool/AsyncAdaptedQueuePool) doesn't accept pool_size/max_overflow,
         # and pre-ping is meaningless for an in-process, non-networked database.
         if dsn.startswith("sqlite") and ":memory:" in dsn:
-            return {"echo": self.config.echo}
+            return {"echo": self.config.echo, "hide_parameters": True}
         return {
             "echo": self.config.echo,
+            # Keep bound values (passwords, PII) out of SQLAlchemy's error
+            # messages and echo logs.
+            "hide_parameters": True,
             "pool_size": self.config.pool.max_size,
             "max_overflow": self.config.pool.max_overflow,
             "pool_recycle": int(self.config.pool.pool_recycle_seconds),

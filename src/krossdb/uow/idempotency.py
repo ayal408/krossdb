@@ -34,6 +34,7 @@ from pydantic import BaseModel
 from sqlalchemy import JSON, Column, DateTime, MetaData, String, Table, func, select, update
 
 from krossdb.adapters.relational.base import SQLAlchemyAdapter
+from krossdb.core.context import get_tenant_id
 from krossdb.core.enums import RoutingRole
 from krossdb.core.exception_mapper import translate_exceptions
 from krossdb.core.exceptions import (
@@ -45,6 +46,7 @@ from krossdb.core.exceptions import (
 T = TypeVar("T", bound=BaseModel)
 
 DEFAULT_TABLE_NAME = "krossdb_idempotency"
+_SCOPE_LENGTH = 100
 
 
 def idempotency_table(metadata: MetaData, name: str = DEFAULT_TABLE_NAME) -> Table:
@@ -53,7 +55,7 @@ def idempotency_table(metadata: MetaData, name: str = DEFAULT_TABLE_NAME) -> Tab
     return Table(
         name,
         metadata,
-        Column("scope", String(100), primary_key=True),
+        Column("scope", String(_SCOPE_LENGTH), primary_key=True),
         Column("idempotency_key", String(255), primary_key=True),
         Column("fingerprint", String(64), nullable=False),
         # NULL while the claiming transaction is still running the operation.
@@ -65,6 +67,23 @@ def idempotency_table(metadata: MetaData, name: str = DEFAULT_TABLE_NAME) -> Tab
 def _fingerprint(payload: Any) -> str:
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _tenant_scope(scope: str) -> str:
+    """``scope`` kept per tenant when a tenant context is active.
+
+    Keys are chosen by clients, so two tenants can send the same one; without
+    this, tenant B replaying tenant A's key (and payload) would get A's stored
+    response. Long values are hashed to fit the ``scope`` column.
+    """
+
+    tenant = get_tenant_id()
+    if tenant is None:
+        return scope
+    scoped = f"t:{len(tenant)}:{tenant}:{scope}"
+    if len(scoped) <= _SCOPE_LENGTH:
+        return scoped
+    return "t#" + hashlib.sha256(scoped.encode("utf-8")).hexdigest()
 
 
 class SQLAlchemyIdempotencyStore:
@@ -97,7 +116,8 @@ class SQLAlchemyIdempotencyStore:
         the record is only durable once that Unit of Work commits, together with
         whatever ``operation`` wrote. Raises :class:`IdempotencyConflictError` when
         the key was already used with a different ``request_payload``.
-        ``scope`` separates key spaces (e.g. per user or per operation name).
+        ``scope`` separates key spaces (e.g. per user or per operation name); under
+        an active tenant context it is also kept per tenant automatically.
         """
 
         if not idempotency_key:
@@ -108,6 +128,7 @@ class SQLAlchemyIdempotencyStore:
                 "so the replay record commits together with the operation's writes"
             )
         fingerprint = _fingerprint(request_payload)
+        scope = _tenant_scope(scope)
         key_filter = (self.table.c.scope == scope) & (
             self.table.c.idempotency_key == idempotency_key
         )

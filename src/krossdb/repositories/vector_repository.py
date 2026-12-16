@@ -30,7 +30,12 @@ from qdrant_client.models import (
 
 from krossdb.adapters.vector.qdrant import QdrantAdapter
 from krossdb.core.exception_mapper import translate_exceptions
-from krossdb.core.exceptions import KrossDBError, RecordNotFoundError, UnsupportedOperationError
+from krossdb.core.exceptions import (
+    DuplicateRecordError,
+    KrossDBError,
+    RecordNotFoundError,
+    UnsupportedOperationError,
+)
 from krossdb.interfaces.repository import (
     AbstractRepository,
     BulkResult,
@@ -157,10 +162,28 @@ class QdrantRepository(AbstractRepository[TModel, TId]):
     async def create(self, entity: TModel, *, idempotency_key: str | None = None) -> TModel:
         return await self._create_once(entity, idempotency_key, self._create)
 
+    async def _existing_ids(self, client: Any, ids: Sequence[Any]) -> set[str]:
+        """Ids among ``ids`` that already have a point in the collection."""
+
+        found = await client.retrieve(
+            self.collection_name, ids=list(ids), with_payload=False, with_vectors=False
+        )
+        return {str(point.id) for point in found}
+
     async def _create(self, entity: TModel) -> TModel:
+        # Qdrant's upsert replaces an existing point. create() must not do that:
+        # through TenantScopedRepository it would let one tenant overwrite another
+        # tenant's point by reusing its id. Concurrent creates of the same id can
+        # still race between this check and the write (Qdrant has no insert-only
+        # write); ids should be generated server-side (Entity's default uuid4).
         point = self._entity_to_point(entity)
         async with self.adapter.acquire() as client:
             with translate_exceptions(collection=self.collection_name, op="create"):
+                if await self._existing_ids(client, [point.id]):
+                    raise DuplicateRecordError(
+                        f"{self.model.__name__} with id {point.id!r} already exists",
+                        context={"collection": self.collection_name},
+                    )
                 await client.upsert(self.collection_name, points=[point])
         return entity
 
@@ -266,10 +289,25 @@ class QdrantRepository(AbstractRepository[TModel, TId]):
 
     async def _bulk_create(self, entities: Sequence[TModel]) -> BulkResult[TModel]:
         points = [self._entity_to_point(e) for e in entities]
+        succeeded: list[TModel] = []
+        failed: dict[int, str] = {}
+        new_points: list[PointStruct] = []
+        seen: set[str] = set()
         async with self.adapter.acquire() as client:
             with translate_exceptions(collection=self.collection_name, op="bulk_create"):
-                await client.upsert(self.collection_name, points=points)
-        return BulkResult(succeeded=list(entities))
+                existing = await self._existing_ids(client, [p.id for p in points]) if points else set()
+                # Insert-only, like create(): never replace a point that already exists.
+                for index, (entity, point) in enumerate(zip(entities, points, strict=True)):
+                    key = str(point.id)
+                    if key in existing or key in seen:
+                        failed[index] = f"{self.model.__name__} with id {point.id!r} already exists"
+                        continue
+                    seen.add(key)
+                    new_points.append(point)
+                    succeeded.append(entity)
+                if new_points:
+                    await client.upsert(self.collection_name, points=new_points)
+        return BulkResult(succeeded=succeeded, failed=failed)
 
     async def bulk_update(
         self,

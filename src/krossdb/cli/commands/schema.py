@@ -215,7 +215,7 @@ async def _migration_command(
     from krossdb.migrations.support import _load_master_dsn
     from krossdb.schema import build_metadata, load_schema_config
 
-    engine = create_async_engine(_load_master_dsn(config, connection_name))
+    engine = create_async_engine(_load_master_dsn(config, connection_name), hide_parameters=True)
     blocked = False
     try:
         with translate_exceptions(op="schema_migration"):
@@ -270,7 +270,7 @@ def adopt(
         from krossdb.migrations import MigrationRunner, load_migrations
         from krossdb.migrations.support import _load_master_dsn
 
-        engine = create_async_engine(_load_master_dsn(config, connection))
+        engine = create_async_engine(_load_master_dsn(config, connection), hide_parameters=True)
         try:
             runner = MigrationRunner(load_migrations(manifest, dialect=engine.dialect.name))
             return await runner.adopt_async(
@@ -369,7 +369,7 @@ def diff_command(
         from krossdb.schema import build_metadata, load_schema_config
 
         metadata = build_metadata(load_schema_config(schema_path))
-        engine = create_async_engine(_load_master_dsn(config, connection))
+        engine = create_async_engine(_load_master_dsn(config, connection), hide_parameters=True)
         try:
             pending = 0
             async with engine.connect() as conn:

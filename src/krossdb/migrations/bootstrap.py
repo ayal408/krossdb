@@ -56,7 +56,7 @@ async def ensure_database(dsn: str, *, maintenance_database: str = "postgres") -
             return False
         if await anyio.Path(database).exists():
             return False
-        engine = create_async_engine(dsn)
+        engine = create_async_engine(dsn, hide_parameters=True)
         try:
             async with engine.connect() as connection:
                 await connection.execute(text("SELECT 1"))
@@ -69,7 +69,7 @@ async def ensure_database(dsn: str, *, maintenance_database: str = "postgres") -
     if not name:
         raise ConfigurationError("The DSN does not name a database")
     admin = create_async_engine(
-        url.set(database=maintenance_database), isolation_level="AUTOCOMMIT"
+        url.set(database=maintenance_database), isolation_level="AUTOCOMMIT", hide_parameters=True
     )
     try:
         with translate_exceptions(op="ensure_database"):
@@ -140,7 +140,7 @@ async def bootstrap(
     snapshots, the revisions run first and the schema step after them.
     """
     created = await ensure_database(dsn) if create_database else False
-    engine = create_async_engine(dsn)
+    engine = create_async_engine(dsn, hide_parameters=True)
     try:
         schema_path = Path(schema) if schema is not None else None
         runner = None

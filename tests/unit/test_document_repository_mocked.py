@@ -120,7 +120,7 @@ async def test_update_applies_set_and_refetches(repo, mock_collection, make_widg
     updated = await repo.update(existing.id, {"name": "after"})
 
     mock_collection.update_one.assert_awaited_once_with(
-        {"id": str(existing.id)}, {"$set": {"name": "after"}}
+        {"id": {"$eq": str(existing.id)}}, {"$set": {"name": "after"}}
     )
     assert updated.name == "after"
 
@@ -148,7 +148,8 @@ async def test_update_with_extra_criteria_ands_it_into_the_filter_query(
     )
 
     mock_collection.update_one.assert_awaited_once_with(
-        {"id": str(existing.id), "tenant_id": "tenant-a"}, {"$set": {"name": "after"}}
+        {"id": {"$eq": str(existing.id)}, "tenant_id": {"$eq": "tenant-a"}},
+        {"$set": {"name": "after"}},
     )
 
 
@@ -184,7 +185,7 @@ async def test_delete_with_extra_criteria_ands_it_into_the_filter_query(repo, mo
     )
 
     mock_collection.delete_one.assert_awaited_once_with(
-        {"id": "some-id", "tenant_id": "tenant-a"}
+        {"id": {"$eq": "some-id"}, "tenant_id": {"$eq": "tenant-a"}}
     )
 
 
@@ -229,7 +230,7 @@ async def test_count_delegates_to_count_documents_with_criteria(repo, mock_colle
 
     total = await repo.count({"name": "alpha"})
 
-    mock_collection.count_documents.assert_awaited_once_with({"name": "alpha"})
+    mock_collection.count_documents.assert_awaited_once_with({"name": {"$eq": "alpha"}})
     assert total == 7
 
 
@@ -238,7 +239,7 @@ async def test_count_with_plain_dict_criteria_is_still_supported(repo, mock_coll
 
     total = await repo.count({"name": "alpha"})
 
-    mock_collection.count_documents.assert_awaited_once_with({"name": "alpha"})
+    mock_collection.count_documents.assert_awaited_once_with({"name": {"$eq": "alpha"}})
     assert total == 7
 
 
@@ -370,6 +371,6 @@ async def test_bulk_delete_with_extra_criteria_ands_it_into_the_filter_query(
     )
 
     mock_collection.delete_many.assert_awaited_once_with(
-        {"id": {"$in": [str(i) for i in ids]}, "tenant_id": "tenant-a"}
+        {"id": {"$in": [str(i) for i in ids]}, "tenant_id": {"$eq": "tenant-a"}}
     )
     assert deleted == 1

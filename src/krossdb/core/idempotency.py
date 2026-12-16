@@ -18,6 +18,7 @@ from weakref import WeakValueDictionary
 
 from pydantic import BaseModel
 
+from krossdb.core.context import get_tenant_id
 from krossdb.core.exceptions import IdempotencyConflictError
 from krossdb.interfaces.cache import AbstractCache
 
@@ -44,7 +45,13 @@ class IdempotencyManager:
         self._locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
     def _cache_key(self, idempotency_key: str) -> str:
-        return f"{self._namespace}:{idempotency_key}"
+        # Keys are chosen by clients, so two tenants can send the same one. Under
+        # an active tenant context the record is kept per tenant: otherwise tenant
+        # B replaying tenant A's key (and payload) would get A's stored result.
+        tenant = get_tenant_id()
+        if tenant is None:
+            return f"{self._namespace}:{idempotency_key}"
+        return f"{self._namespace}:t:{len(tenant)}:{tenant}:{idempotency_key}"
 
     async def run(
         self,

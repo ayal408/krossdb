@@ -24,21 +24,35 @@ from krossdb.core.context import get_correlation_id, get_tenant_id
 
 _SENSITIVE_KEY_PATTERN = re.compile(
     r"(password|passwd|secret|token|api[_-]?key|access[_-]?key|"
-    r"private[_-]?key|ssn|social[_-]?security|credit[_-]?card|cvv|authorization)",
+    r"private[_-]?key|ssn|social[_-]?security|credit[_-]?card|cvv|authorization|"
+    r"dsn|conn(ection)?[_-]?str(ing)?|database[_-]?url|db[_-]?url|cookie)",
     re.IGNORECASE,
 )
 
 _EMAIL_PATTERN = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 _CARD_PATTERN = re.compile(r"\b(?:\d[ -]*?){13,19}\b")
+# scheme://user:password@host -> keep the scheme and host, hide the credentials.
+_URL_CREDENTIALS_PATTERN = re.compile(r"([a-z][a-z0-9+.-]*://)[^/\s@]+@", re.IGNORECASE)
 
 _MASK = "***REDACTED***"
+_MAX_DEPTH = 10
 
 
-def _mask_value(value: Any) -> Any:
+def _mask_value(value: Any, depth: int = 0) -> Any:
     if isinstance(value, str):
+        value = _URL_CREDENTIALS_PATTERN.sub(rf"\1{_MASK}@", value)
         value = _EMAIL_PATTERN.sub(_MASK, value)
         value = _CARD_PATTERN.sub(_MASK, value)
         return value
+    if depth >= _MAX_DEPTH:
+        return value
+    if isinstance(value, dict):
+        return {
+            k: (_MASK if isinstance(k, str) and _SENSITIVE_KEY_PATTERN.search(k) else _mask_value(v, depth + 1))
+            for k, v in value.items()
+        }
+    if isinstance(value, list | tuple | set | frozenset):
+        return type(value)(_mask_value(v, depth + 1) for v in value)
     return value
 
 
@@ -46,11 +60,6 @@ def _mask_sensitive_data(_logger: WrappedLogger, _name: str, event_dict: EventDi
     for key, value in list(event_dict.items()):
         if _SENSITIVE_KEY_PATTERN.search(key):
             event_dict[key] = _MASK
-        elif isinstance(value, dict):
-            event_dict[key] = {
-                k: (_MASK if _SENSITIVE_KEY_PATTERN.search(k) else _mask_value(v))
-                for k, v in value.items()
-            }
         else:
             event_dict[key] = _mask_value(value)
     return event_dict
@@ -75,6 +84,8 @@ def configure_logging(*, json_output: bool = True, level: int = logging.INFO) ->
         structlog.processors.add_log_level,
         structlog.processors.TimeStamper(fmt="iso"),
         structlog.processors.StackInfoRenderer(),
+        # Render tracebacks before masking, so exception text is masked too.
+        structlog.processors.format_exc_info,
         _mask_sensitive_data,
     ]
 
@@ -85,7 +96,7 @@ def configure_logging(*, json_output: bool = True, level: int = logging.INFO) ->
     )
 
     structlog.configure(
-        processors=[*shared_processors, structlog.processors.format_exc_info, renderer],
+        processors=[*shared_processors, renderer],
         wrapper_class=structlog.make_filtering_bound_logger(level),
         logger_factory=structlog.PrintLoggerFactory(),
         cache_logger_on_first_use=True,

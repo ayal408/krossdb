@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- MongoDB: equality filters are sent as `{"$eq": value}`, and field names that
+  start with `$` (or are empty) are rejected in criteria and in `update()`, so
+  request JSON can no longer inject query operators such as `$ne` or `$where`.
+- Qdrant: `create()`/`bulk_create()` no longer replace an existing point with
+  the same id (they upserted before, which let one tenant overwrite another
+  tenant's point through `TenantScopedRepository`). `create()` raises
+  `DuplicateRecordError`; `bulk_create()` reports the item as failed.
+- Exception messages no longer include bound SQL parameter values, PostgreSQL
+  `DETAIL:` row data or MongoDB duplicate-key values. Engines are created
+  with `hide_parameters=True`.
+- `IdempotencyManager` and `SQLAlchemyIdempotencyStore` keep idempotency keys
+  per tenant when a tenant context is active, so one tenant can't replay
+  another tenant's key and read its stored result.
+- Log masking also hides `dsn`/connection-string keys, credentials inside
+  `scheme://user:password@host` URLs, values inside lists and nested dicts, and
+  rendered exception text.
+
 ### Added
 
 - `krossdb schema diff` (`diff_sql()` from Python): compares the declarative

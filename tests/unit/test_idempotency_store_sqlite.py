@@ -205,3 +205,25 @@ async def test_concurrent_duplicates_run_once_on_sqlite(setup) -> None:
     assert calls == 1
     assert first == second
     assert await _count(adapter, repo.table) == 1
+
+
+async def test_same_key_in_two_tenants_runs_twice(setup) -> None:
+    from krossdb.core.context import tenant_scope
+
+    adapter, repo, store = setup
+
+    async def place(item: str) -> Order:
+        return await repo.create(Order(item=item, quantity=1))
+
+    payload = {"item": "apple", "quantity": 1}
+    with tenant_scope("a"):
+        async with SQLAlchemyUnitOfWork(adapter) as uow:
+            first = await store.run("k", payload, lambda: place("a"), Order)
+            await uow.commit()
+    with tenant_scope("b"):
+        async with SQLAlchemyUnitOfWork(adapter) as uow:
+            second = await store.run("k", payload, lambda: place("b"), Order)
+            await uow.commit()
+
+    assert first.id != second.id
+    assert (first.item, second.item) == ("a", "b")

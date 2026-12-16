@@ -18,7 +18,12 @@ from pymongo import ASCENDING, DESCENDING
 
 from krossdb.adapters.document.mongodb import MongoDBAdapter
 from krossdb.core.exception_mapper import translate_exceptions
-from krossdb.core.exceptions import KrossDBError, RecordNotFoundError, UnsupportedOperationError
+from krossdb.core.exceptions import (
+    KrossDBError,
+    RecordNotFoundError,
+    UnsupportedOperationError,
+    ValidationError_,
+)
 from krossdb.interfaces.repository import (
     AbstractRepository,
     BulkResult,
@@ -45,11 +50,29 @@ _MONGO_OPERATORS: dict[Operator, str] = {
 }
 
 
+def _check_field_name(field: str) -> str:
+    """Reject field names MongoDB would read as an operator (``$where``, ``$or``...).
+
+    Criteria and ``update`` changes often come from request JSON; a key such as
+    ``$where`` would otherwise reach the top level of the query and run there.
+    """
+
+    if not isinstance(field, str) or not field or field.startswith("$") or "\0" in field:
+        raise ValidationError_(
+            f"Invalid field name {field!r} for the document adapter",
+            context={"field": str(field)},
+        )
+    return field
+
+
 def _clause_for_filter(filt: FieldFilter) -> Any:
+    _check_field_name(filt.field)
     operator = filt.operator
     value = filt.value
     if operator is Operator.EQ:
-        return value
+        # Always $eq: a bare value that is itself a dict such as {"$ne": None}
+        # would otherwise be read by MongoDB as an operator, not as data.
+        return {"$eq": value}
     if operator is Operator.IS_NULL:
         # Only an explicit False means "is not null", matching the relational
         # adapter: FieldFilter.value defaults to None, and a bare IS_NULL
@@ -158,7 +181,9 @@ class MongoDBRepository(AbstractRepository[TModel, TId]):
         query = self._id_and_extra_query(id_, extra_criteria)
         async with self.adapter.acquire() as db:
             with translate_exceptions(collection=self.collection_name, op="update"):
-                result = await db[self.collection_name].update_one(query, {"$set": dict(changes)})
+                result = await db[self.collection_name].update_one(
+                    query, {"$set": {_check_field_name(k): v for k, v in changes.items()}}
+                )
         if result.matched_count == 0:
             # Indistinguishable from "id doesn't exist": a document that
             # exists but fails extra_criteria must not leak its existence.
