@@ -76,11 +76,15 @@ class SQLAlchemyAdapter(AbstractDatabaseAdapter[AsyncSession]):
             "pool_pre_ping": True,
         }
 
+    def _configure_engine(self, engine: AsyncEngine) -> None:
+        """Hook for dialect-specific engine setup (event listeners etc.); no-op by default."""
+
     async def connect(self) -> None:
         for index, node in enumerate(self.config.nodes):
             key = self._node_key(self.config.name, node, index)
             dsn = node.dsn.get_secret_value()
             engine = create_async_engine(dsn, **self._engine_kwargs(dsn))
+            self._configure_engine(engine)
             self._engines[key] = engine
             self._session_factories[key] = async_sessionmaker(engine, expire_on_commit=False)
             self._breakers[key] = CircuitBreaker(key, self.config.circuit_breaker)

@@ -485,6 +485,33 @@ async def test_bulk_update_inside_uow_isolates_failing_items(
     assert (await widget_sql_repo.get_by_id(w3.id)).quantity == 30
 
 
+async def test_uow_rollback_undoes_bulk_update_issued_first(
+    sqlite_adapter: SQLiteAdapter, widget_sql_repo: SQLAlchemyRepository
+) -> None:
+    # bulk_update's first statement is a SAVEPOINT. Without a real outer
+    # BEGIN, SQLite would commit on RELEASE and the rollback couldn't undo it.
+    widget = await widget_sql_repo.create(Widget(name="first-bulk-update", quantity=1))
+
+    async with SQLAlchemyUnitOfWork(sqlite_adapter) as uow:
+        await widget_sql_repo.bulk_update({widget.id: {"quantity": 9}})
+        await uow.rollback()
+
+    assert (await widget_sql_repo.get_by_id(widget.id)).quantity == 1
+
+
+async def test_uow_rollback_undoes_bulk_create_issued_first(
+    sqlite_adapter: SQLiteAdapter, widget_sql_repo: SQLAlchemyRepository
+) -> None:
+    widget = Widget(name="first-bulk-create", quantity=1)
+
+    with pytest.raises(ValueError):
+        async with SQLAlchemyUnitOfWork(sqlite_adapter):
+            await widget_sql_repo.bulk_create([widget])
+            raise ValueError("business rule failed after the write")
+
+    assert await widget_sql_repo.get_by_id(widget.id) is None
+
+
 async def test_uow_commit_persists_changes(sqlite_adapter: SQLiteAdapter, widget_sql_repo) -> None:
     widget = Widget(name="committed", quantity=1)
 
