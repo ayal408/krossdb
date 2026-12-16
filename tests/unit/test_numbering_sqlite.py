@@ -108,3 +108,17 @@ async def test_requires_a_unit_of_work_and_valid_columns(adapter) -> None:
             await allocate_next_number(adapter, lines, "nope", scope={"order_id": "A"})
         with pytest.raises(ValidationError_):
             await allocate_next_number(adapter, lines, "line_no", scope={})
+
+
+def test_lock_key_is_the_same_for_equal_numeric_scopes() -> None:
+    from decimal import Decimal
+
+    from krossdb.uow.numbering import _lock_key
+
+    keys = {
+        _lock_key("lines", "no", {"order_id": v})
+        for v in (1, 1.0, Decimal("1.0"), Decimal("1.00"))
+    }
+    assert len(keys) == 1
+    assert _lock_key("lines", "no", {"order_id": 1}) != _lock_key("lines", "no", {"order_id": 2})
+    assert _lock_key("lines", "no", {"order_id": True}) != _lock_key("lines", "no", {"order_id": 1})

@@ -9,7 +9,10 @@ different parents never wait for each other on PostgreSQL.
 - **PostgreSQL:** a transaction-level advisory lock keyed on the table, column
   and parent values (``pg_advisory_xact_lock``), released at commit/rollback.
 - **SQLite:** the database write lock, taken before the read (SQLite has one
-  writer at a time, so every allocation is serialized).
+  writer at a time, so every allocation is serialized). Call it *before* any
+  other read in the Unit of Work: a SQLite transaction that already holds a
+  read lock can't wait for the write lock and fails with "database is locked"
+  instead.
 - Other backends raise :class:`UnsupportedOperationError`.
 
 Numbers come from ``MAX + 1``, so a deleted row in the middle never has its
@@ -32,6 +35,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import Integer, String, Table, cast, func, select, text, update
@@ -47,10 +51,21 @@ from krossdb.core.exceptions import (
 )
 
 
+def _canonical(value: Any) -> Any:
+    """One spelling per value, so equal numbers (1, 1.0, Decimal("1.00")) share a lock."""
+
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, (int, float, Decimal)):
+        return ["n", format(Decimal(str(value)).normalize(), "f")]
+    return value
+
+
 def _lock_key(table: str, column: str, scope: Mapping[str, Any]) -> int:
     """A stable signed 64-bit key for pg_advisory_xact_lock (same in every process)."""
 
-    raw = json.dumps([table, column, sorted(scope.items())], default=str, separators=(",", ":"))
+    items = sorted((name, _canonical(value)) for name, value in scope.items())
+    raw = json.dumps([table, column, items], default=str, separators=(",", ":"))
     return int.from_bytes(hashlib.sha256(raw.encode("utf-8")).digest()[:8], "big", signed=True)
 
 
