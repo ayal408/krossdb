@@ -20,6 +20,7 @@ from krossdb.core.config import ConnectionConfig, NodeConfig
 from krossdb.core.enums import DatabaseKind, RoutingRole
 from krossdb.core.exception_mapper import translate_exceptions
 from krossdb.core.exceptions import DuplicateRecordError, RecordNotFoundError
+from krossdb.interfaces.repository import FieldFilter, Operator
 from krossdb.models.base import Entity
 from krossdb.repositories.document_repository import MongoDBRepository
 
@@ -113,7 +114,14 @@ async def test_find_with_criteria_and_pagination(widget_repo: MongoDBRepository)
     for i in range(5):
         await widget_repo.create(Widget(name=f"{tag}-{i}", quantity=1))
 
-    page = await widget_repo.find({"quantity": 1, "name": {"$regex": f"^{tag}"}}, limit=2, offset=1)
+    # Mapping values are literal data, even when they resemble MongoDB operators.
+    assert await widget_repo.count({"name": {"$regex": f"^{tag}"}}) == 0
+
+    criteria = [
+        FieldFilter(field="quantity", operator=Operator.EQ, value=1),
+        FieldFilter(field="name", operator=Operator.CONTAINS, value=tag),
+    ]
+    page = await widget_repo.find(criteria, limit=2, offset=1)
 
     assert page.total == 5
     assert len(page.items) == 2
