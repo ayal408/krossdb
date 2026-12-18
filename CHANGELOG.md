@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-18
+
 ### Security
 
 - MongoDB: equality filters are sent as `{"$eq": value}`, and field names that
