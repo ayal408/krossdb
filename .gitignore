@@ -22,4 +22,4 @@ coverage.xml
 .vscode/
 *.swp
 
-nexusdb.yaml
+krossdb.yaml

@@ -423,8 +423,8 @@
     <div class="section-head">
       <span class="eyebrow">Architecture</span>
       <h2>One package, one layout per concern</h2>
-      <p>Every domain entity is a Pydantic v2 model. Every mutating repository method supports
-        an idempotency key. Every raised error is a <code class="inline">KrossDBError</code>
+      <p>Every domain entity is a Pydantic v2 model. <code class="inline">create</code> and
+        <code class="inline">bulk_create</code> take an idempotency key, enforced by the guard you give the repository. Every raised error is a <code class="inline">KrossDBError</code>
         subclass — driver exceptions never leak past the adapter boundary.</p>
     </div>
     <div class="tree-panel">

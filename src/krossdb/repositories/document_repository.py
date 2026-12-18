@@ -23,6 +23,7 @@ from krossdb.interfaces.repository import (
     AbstractRepository,
     BulkResult,
     FieldFilter,
+    IdempotencyGuard,
     Operator,
     Page,
     SortSpec,
@@ -97,11 +98,16 @@ class MongoDBRepository(AbstractRepository[TModel, TId]):
         model: type[TModel],
         *,
         id_field: str = "id",
+        idempotency: IdempotencyGuard | None = None,
     ) -> None:
         self.adapter = adapter
         self.collection_name = collection_name
         self.model = model
         self.id_field = id_field
+        self.idempotency = idempotency
+
+    def _idempotency_resource(self) -> str:
+        return f"{self.adapter.config.name}:{self.collection_name}"
 
     def _doc_to_model(self, doc: Mapping[str, Any]) -> TModel:
         clean = dict(doc)
@@ -124,6 +130,9 @@ class MongoDBRepository(AbstractRepository[TModel, TId]):
         return self._doc_to_model(doc) if doc else None
 
     async def create(self, entity: TModel, *, idempotency_key: str | None = None) -> TModel:
+        return await self._create_once(entity, idempotency_key, self._create)
+
+    async def _create(self, entity: TModel) -> TModel:
         async with self.adapter.acquire() as db:
             with translate_exceptions(collection=self.collection_name, op="create"):
                 await db[self.collection_name].insert_one(self._entity_to_doc(entity))
@@ -207,6 +216,9 @@ class MongoDBRepository(AbstractRepository[TModel, TId]):
     async def bulk_create(
         self, entities: Sequence[TModel], *, idempotency_key: str | None = None
     ) -> BulkResult[TModel]:
+        return await self._bulk_create_once(entities, idempotency_key, self._bulk_create)
+
+    async def _bulk_create(self, entities: Sequence[TModel]) -> BulkResult[TModel]:
         succeeded: list[TModel] = []
         failed: dict[int, str] = {}
         async with self.adapter.acquire() as db:

@@ -46,8 +46,9 @@ src/krossdb/
 └── cli/                `krossdb` console script (init, health, schema, ...)
 ```
 
-Every domain entity is a Pydantic v2 model; every mutating repository method
-supports an idempotency key; every raised error is a `KrossDBError` subclass
+Every domain entity is a Pydantic v2 model; `create`/`bulk_create` take an
+idempotency key, enforced by the guard you give the repository (see below);
+every raised error is a `KrossDBError` subclass
 (driver exceptions are translated centrally in
 `core/exception_mapper.py`, never leaked to callers).
 
@@ -202,6 +203,22 @@ Reusing a key with a different payload raises `IdempotencyConflictError`.
 A concurrent duplicate waits on the first request's row and then returns its
 result; if the first request rolled back, the key is free again. The
 cache-based `IdempotencyManager` is still there for non-relational stores.
+
+Repositories can do this for you: give them the guard and pass the key.
+
+```python
+orders = SQLAlchemyRepository(adapter, orders_table, Order, idempotency=idempotency)
+
+async with SQLAlchemyUnitOfWork(adapter) as uow:
+    order = await orders.create(Order(**request.model_dump()), idempotency_key=request_key)
+    await uow.commit()
+```
+
+Only the fields you set on the entity are compared, so a retry that builds a
+new `Order` (new auto id and timestamps) still replays the first one. Passing
+`idempotency_key` to a repository that has no guard raises
+`UnsupportedOperationError`. `MongoDBRepository` and `QdrantRepository` take
+the same `idempotency=` argument (use `IdempotencyManager` there).
 
 ## Running numbers per parent
 

@@ -24,7 +24,7 @@ from krossdb.interfaces.cache import AbstractCache
 T = TypeVar("T", bound=BaseModel)
 
 
-def _fingerprint(payload: dict[str, Any]) -> str:
+def _fingerprint(payload: Any) -> str:
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -49,7 +49,7 @@ class IdempotencyManager:
     async def run(
         self,
         idempotency_key: str,
-        request_payload: dict[str, Any],
+        request_payload: Any,
         operation: Callable[[], Awaitable[T]],
         model: type[T],
     ) -> T:

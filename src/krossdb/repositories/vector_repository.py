@@ -35,6 +35,7 @@ from krossdb.interfaces.repository import (
     AbstractRepository,
     BulkResult,
     FieldFilter,
+    IdempotencyGuard,
     Operator,
     Page,
     SortSpec,
@@ -114,10 +115,21 @@ def _points_selector(id_: TId, extra_criteria: Specification | None) -> Any:
 
 
 class QdrantRepository(AbstractRepository[TModel, TId]):
-    def __init__(self, adapter: QdrantAdapter, collection_name: str, model: type[TModel]) -> None:
+    def __init__(
+        self,
+        adapter: QdrantAdapter,
+        collection_name: str,
+        model: type[TModel],
+        *,
+        idempotency: IdempotencyGuard | None = None,
+    ) -> None:
         self.adapter = adapter
         self.collection_name = collection_name
         self.model = model
+        self.idempotency = idempotency
+
+    def _idempotency_resource(self) -> str:
+        return f"{self.adapter.config.name}:{self.collection_name}"
 
     def _entity_to_point(self, entity: TModel) -> PointStruct:
         data = entity.model_dump(mode="json")
@@ -143,6 +155,9 @@ class QdrantRepository(AbstractRepository[TModel, TId]):
         return self._point_to_model(points[0]) if points else None
 
     async def create(self, entity: TModel, *, idempotency_key: str | None = None) -> TModel:
+        return await self._create_once(entity, idempotency_key, self._create)
+
+    async def _create(self, entity: TModel) -> TModel:
         point = self._entity_to_point(entity)
         async with self.adapter.acquire() as client:
             with translate_exceptions(collection=self.collection_name, op="create"):
@@ -247,6 +262,9 @@ class QdrantRepository(AbstractRepository[TModel, TId]):
     async def bulk_create(
         self, entities: Sequence[TModel], *, idempotency_key: str | None = None
     ) -> BulkResult[TModel]:
+        return await self._bulk_create_once(entities, idempotency_key, self._bulk_create)
+
+    async def _bulk_create(self, entities: Sequence[TModel]) -> BulkResult[TModel]:
         points = [self._entity_to_point(e) for e in entities]
         async with self.adapter.acquire() as client:
             with translate_exceptions(collection=self.collection_name, op="bulk_create"):
